@@ -7,6 +7,7 @@
 	 * only shows them. Once a run arms, the grid the station actually runs at replaces the
 	 * requested one.
 	 */
+	import AboveSpecTag from './AboveSpecTag.svelte';
 	import { readOut } from './entryUnits.svelte';
 	import { formatFixed, formatNumber } from '$lib/viz/format';
 	import type { AcquireState } from './store.svelte';
@@ -35,8 +36,7 @@
 	const VERDICT: Record<string, string> = { pass: 'Within the shaker ratings', advisory: 'Advisory', exceeded: 'Exceeds the shaker ratings', not_evaluated: 'Not checked' };
 </script>
 
-<aside class="aq-panel summary" aria-labelledby="summary-title" data-testid="setup-summary">
-	<h2 id="summary-title">Summary</h2>
+<div class="summary" data-testid="setup-summary">
 	<p class="check" data-testid="setup-check" aria-live="polite">
 			{#if acq.checking}
 				Checking
@@ -67,6 +67,8 @@
 			<span class="l">Displacement</span>
 		</div>
 	</div>
+	{#if d?.scale}<p class="aq-small" data-testid="derived-scale">{d.scale.message}</p>{/if}
+	{#if d?.above_spec}<p><AboveSpecTag testid="derived-above" /></p>{/if}
 	{#if !d && errors > 0}
 		<p class="aq-muted aq-small">The numbers come back once the setup and the channel table have no errors.</p>
 	{/if}
@@ -126,15 +128,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

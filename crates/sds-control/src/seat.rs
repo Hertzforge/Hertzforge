@@ -587,6 +587,7 @@ pub const TABLE: &[Method] = &[
     // acceptance of corrections, are a person's alone. A connection made and a
     // device's limits entered are run level, so an agent can walk a run with a
     // person at the bench.
+    m("calibrate.choices", Read),
     m("calibrate.plan", Plan),
     m("calibrate.configure", Prepare),
     m("calibrate.start", Run),
@@ -601,6 +602,7 @@ pub const TABLE: &[Method] = &[
     m("calibrate.log", Read),
     m("calibrate.clear", Prepare),
     m("calibrate.records", Read),
+    m("calibrate.record", Read),
     // Sensor calibration, likewise: the acknowledgment and the acceptance of a
     // sensitivity are a person's alone; a connection, swap or remount confirmed and
     // a measuring step run are run level; an interrupt and an abort are any seat's.
@@ -620,8 +622,13 @@ pub const TABLE: &[Method] = &[
 /// (not null) is refused to every agent connection, at every level, whatever the
 /// method's class. `laws.check` with `path` imports the law file into the catalog
 /// first, as `laws.import` does, in every module's route. `untouched` is a person's
-/// word that nobody touched the setup since a model was measured.
+/// word that nobody touched the setup since a model was measured, and
+/// `above_spec_confirmed` a person's word that a run is to go above its test spec.
 pub const PERSON_PARAMS: &[(&str, &str)] = &[
+    ("random.arm", "above_spec_confirmed"),
+    ("sine.arm", "above_spec_confirmed"),
+    ("shock.arm", "above_spec_confirmed"),
+    ("srs.arm", "above_spec_confirmed"),
     ("laws.check", "path"),
     ("random.model.load", "untouched"),
     ("random.model.preview", "untouched"),
@@ -746,6 +753,20 @@ pub fn hold_warnings(module: &str, state: &Value) -> Vec<String> {
             }
             if state["identification"]["passed"] == false {
                 out.push("identification did not pass".to_owned());
+            }
+            // a channel that is dead or predicted past its alarm or an abort at full level
+            let found = [&state["review"]["drive"]]
+                .into_iter()
+                .chain(state["review"]["rows"].as_array().into_iter().flatten());
+            for row in found {
+                let mark = row["mark"].as_str().unwrap_or("");
+                if matches!(mark, "dead" | "abort" | "alarm") {
+                    let who = match row["channel"].as_u64() {
+                        Some(c) => format!("channel {c}"),
+                        None => "the drive".to_owned(),
+                    };
+                    out.push(format!("the identification review marks {who} {mark}"));
+                }
             }
         }
         "mimo_random" => {
@@ -1523,6 +1544,17 @@ mod tests {
             "null is not evaluated"
         );
         assert_eq!(hold_warnings("random", &json!({"feasibility": 3})).len(), 1);
+        let reviewed = |drive: &str, row: &str| {
+            json!({"review": {"drive": {"mark": drive, "flags": []},
+                "rows": [{"channel": 4, "mark": row, "flags": []}]}})
+        };
+        for calm in ["plain", "ok", "limiting", "check"] {
+            assert!(hold_warnings("random", &reviewed("plain", calm)).is_empty());
+        }
+        for bad in ["dead", "abort", "alarm"] {
+            assert_eq!(hold_warnings("random", &reviewed("plain", bad)).len(), 1);
+            assert_eq!(hold_warnings("random", &reviewed(bad, bad)).len(), 2);
+        }
         assert_eq!(
             hold_warnings("random", &json!({"feasibility": {"verdict": "odd"}})).len(),
             1

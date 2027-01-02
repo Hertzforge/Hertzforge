@@ -46,6 +46,7 @@ import type {
 	MimoTwrUnseenHoldChoice
 } from '../mimoTwr';
 import { MIMO_TWR_CHECK_VERSION, MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '../mimoTwr';
+import { controlErrorView } from './controlError';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 
 export interface MimoTwrMockHost {
@@ -911,6 +912,18 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 					])
 				];
 			}
+			case 'control_error': {
+				const last = r.rows.at(-1);
+				if (!last) return [];
+				// a third-octave band each, the row's own spectral error the largest of them
+				const points: number[] = [];
+				const [lo, hi] = r.config.band_hz ?? [10, 2000];
+				for (let f = lo * 2 ** (1 / 6); f < hi; f *= 2 ** (1 / 3)) points.push(f);
+				const judged = last.verdict.controls.filter((c) => p.channel === undefined || c.channel === p.channel);
+				const furthest = [...judged].sort((a, b) => Math.abs(b.spectral_error_db) - Math.abs(a.spectral_error_db)).slice(0, 4);
+				const controls = judged.filter((c) => furthest.includes(c)).map((c) => ({ name: `Control ${c.channel}`, db: points.map((_, i) => c.spectral_error_db * Math.cos(i * (0.6 + 0.1 * Number(c.channel)))) }));
+				return [controlErrorView({ x: { label: 'Frequency', unit: 'Hz', scale: 'log' }, points, controls })];
+			}
 			case 'error_by_play': {
 				if (!r.rows.length) return [];
 				const x = r.rows.map((row) => row.index + 1);
@@ -957,7 +970,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		{ id: 'drive', quantity: 'drive', points: 1024 },
 		{ id: 'readings', quantity: 'readings' }
 	];
-	const QUANTITIES: MimoTwrQuantity[] = ['reference', 'response', 'error', 'envelope', 'drive', 'limit', 'frf', 'coherence', 'condition', 'prediction', 'error_by_play', 'law', 'scope', 'readings', 'plays'];
+	const QUANTITIES: MimoTwrQuantity[] = ['reference', 'response', 'control_error', 'error', 'envelope', 'drive', 'limit', 'frf', 'coherence', 'condition', 'prediction', 'error_by_play', 'law', 'scope', 'readings', 'plays'];
 
 	// ---- methods --------------------------------------------------------------------------------
 

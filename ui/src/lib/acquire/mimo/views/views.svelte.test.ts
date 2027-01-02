@@ -101,6 +101,13 @@ describe('what each page subscribes to', () => {
 		]);
 	});
 
+	it('the control error: the controls furthest out, or the one chosen', () => {
+		expect(wire(page('error'), ctx({ widths: { main: 700 } }))).toEqual([{ id: 'mp-9:error', quantity: 'control_error', diagonal: true, points: 700 }]);
+		expect(wire(page('error', { control: 2 }), ctx({ widths: { main: 700 } }))).toEqual([{ id: 'mp-9:error', quantity: 'control_error', index: 2, points: 700 }]);
+		// a control the run does not have
+		expect(wire(page('error', { control: 99 }), ctx())[0]).toMatchObject({ diagonal: true });
+	});
+
 	it('the geometry: the degree-of-freedom rms under virtual control, nothing under physical', () => {
 		expect(wire(page('geometry'), ctx({ space: 'virtual' }))).toEqual([{ id: 'mp-9:dof', quantity: 'dof_rms', points: 64 }]);
 		expect(wire(page('geometry'))).toEqual([]);
@@ -108,16 +115,17 @@ describe('what each page subscribes to', () => {
 });
 
 describe('the default layouts', () => {
-	it('one monitor: the five views, opening on the error heatmap', () => {
+	it('one monitor: the six views, opening on the error heatmap', () => {
 		const d = defaultMimoLayout(1);
 		expect(d.layout.pages.map((p) => [p.kind, p.name])).toEqual([
 			['heatmap', 'Error Heatmap'],
 			['grid', 'Matrix Grid'],
+			['error', 'Control Error'],
 			['plant', 'Drives and FRF'],
 			['geometry', 'Geometry'],
 			['spread', 'Error Spread']
 		]);
-		expect(d.layout.serial).toBe(5);
+		expect(d.layout.serial).toBe(6);
 		expect(d.windows).toEqual(['mp-1']);
 	});
 

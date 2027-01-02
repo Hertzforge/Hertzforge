@@ -301,6 +301,8 @@ export interface MimoPrediction {
 	accel_control?: number[];
 	/** Per drive: the shaker against that acceleration. */
 	feasibility?: { verdict: 'pass' | 'advisory' | 'exceeded' | 'not_evaluated'; message: string }[];
+	/** Each limited channel and whether its limit will be active; absent from a service before it said so. */
+	limits?: import('./types').LimitRow[];
 }
 
 /** What an override acknowledges. */
@@ -1051,6 +1053,7 @@ export interface LawsCheckEvent {
 /** What a MIMO plot can show. */
 export type MimoQuantity =
 	| 'psd'
+	| 'control_error'
 	| 'coh'
 	| 'phase'
 	| 'csd_mag'

@@ -55,6 +55,7 @@
 		if (!streaming) return 'Appears when a run starts.';
 		switch (p.plot.quantity) {
 			case 'control':
+			case 'control_error':
 			case 'residual':
 			case 'cross':
 			case 'drive':

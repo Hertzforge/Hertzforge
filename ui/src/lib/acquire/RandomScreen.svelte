@@ -10,7 +10,8 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
-	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew } from './setupFlow';
+	import SummaryPane from './SummaryPane.svelte';
+	import { appliesFirst, flowNoteOf, proceedHold, runHold, opensNew, standing } from './setupFlow';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import AcquisitionEditor from '$lib/acquire/AcquisitionEditor.svelte';
@@ -19,6 +20,7 @@
 	import RunView from '$lib/acquire/RunView.svelte';
 	import { toFirstError } from '$lib/acquire/firstError';
 	import Notices from '$lib/acquire/Notices.svelte';
+	import AboveSpecDialog from '$lib/acquire/AboveSpecDialog.svelte';
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
 	import ModelCard from '$lib/acquire/model/ModelCard.svelte';
@@ -27,6 +29,8 @@
 	import RunRecord from '$lib/acquire/record/RunRecord.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
 	import SetupSummary from '$lib/acquire/SetupSummary.svelte';
+	import SpecScale from '$lib/acquire/SpecScale.svelte';
+	import { endsSeen } from '$lib/acquire/screen/endsSeen.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import type { AcquireTab } from '$lib/acquire/store.svelte';
 	import SetupFileBar from '$lib/acquire/setupFiles/SetupFileBar.svelte';
@@ -111,8 +115,8 @@
 
 	let tablist = $state<HTMLElement | null>(null);
 	let body = $state<HTMLElement | null>(null);
-	/** The height the section is shown in, which the summary beside it keeps to. */
-	let room = $state(600);
+	/** The width the section and the summary share. */
+	let room = $state(0);
 
 	// Each section opens at its top.
 	$effect(() => {
@@ -147,7 +151,7 @@
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	/** Stop and Abort stay in reach: in the header whenever a live run's Run card is out of view. */
-	const endsInHeader = $derived(acq.isLive && !(running && display.cardInView('run')));
+	const endsInHeader = $derived(acq.isLive && !(running && display.cardInView('run') && endsSeen.now));
 	/** What the state chip says on hover: how the run ended, why it holds, or what the next step waits on. */
 	const reason = $derived.by(() => {
 		const run = acq.run;
@@ -226,15 +230,15 @@
 	</button>
 	</div>
 
-	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} bind:clientHeight={room} style:--room="{room}px" id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
-		<!-- the width of the screen: a seed's card holds boxes to type limits in, which a narrow column hides -->
+	<div class="beside" bind:clientWidth={room}>
+	<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
 		<div class="files"><SetupFileBar {app} module="random" /></div>
-		<div class="withsum">
 			<div class="stack">
 				{#if acq.tab === 'station'}
 					<ChannelTable {acq} />
 				{:else if acq.tab === 'test'}
 					<ProfileEditor {acq} />
+					<SpecScale {acq} />
 					<AcquisitionEditor {acq} />
 					<ReferencePreview {acq} />
 				{:else if acq.tab === 'schedule'}
@@ -250,10 +254,8 @@
 					</ControlEditor>
 				{/if}
 			</div>
-			<div class="side">
-				<SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => openAt(id as AcquireTab)} />
-			</div>
-		</div>
+	</div>
+	<SummaryPane {room} stand={standing(tabs, 0, acq.model.missing)}><SetupSummary {acq} todo={tabs.filter((t) => t.errors > 0)} onopen={(id) => openAt(id as AcquireTab)} /></SummaryPane>
 	</div>
 
 	<footer class="flowbar" data-testid="setup-footer">
@@ -284,6 +286,7 @@
 </div>
 
 <OverrideDialog {acq} bind:open={overrideOpen} />
+<AboveSpecDialog {acq} />
 
 <style>
 	.acquire {
@@ -382,6 +385,10 @@
 		color: var(--text-2);
 	}
 
+	.flownote > svg {
+		flex: none;
+	}
+
 	.flownote.warn {
 		font-weight: var(--weight-strong);
 		color: var(--amber-1);
@@ -411,6 +418,7 @@
 		/* holds the hidden labels and boxes inside it, or they stretch the page */
 		position: relative;
 		flex: 1;
+		min-width: 0;
 		min-height: 0;
 		overflow-y: auto;
 		padding: var(--sp-3) var(--sp-5) var(--sp-6);
@@ -444,24 +452,11 @@
 		margin-bottom: var(--sp-3);
 	}
 
-	.withsum {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 300px;
-		gap: var(--sp-3);
-		align-items: start;
-	}
-
-	/* The summary stays in view while a long section scrolls. */
-	.side {
+	/* the section and, at the right of every one, the summary */
+	.beside {
 		display: flex;
-		flex-direction: column;
-		gap: var(--sp-3);
-		min-width: 0;
-		position: sticky;
-		top: 0;
-		max-height: calc(var(--room) - var(--sp-3));
-		--foot: 0px;
-		overflow-y: auto;
+		flex: 1;
+		min-height: 0;
 	}
 
 	.body:focus {
@@ -513,7 +508,7 @@
 		min-width: 0;
 	}
 
-	@media (max-width: 760px) {
+	@container workspace (max-width: 676px) {
 		.body {
 			padding-left: var(--sp-3);
 			padding-right: var(--sp-3);

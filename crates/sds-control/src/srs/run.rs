@@ -73,6 +73,7 @@ pub struct ArmContext {
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
+        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -167,6 +168,8 @@ struct Actor {
     engine: Box<dyn SrsEngine>,
     view: SrsView,
     lock: Option<hertzforge_station::lock::LockGuard>,
+    /// A person confirmed that this run goes above its test spec.
+    above_spec_confirmed: bool,
     started: Option<Instant>,
     ended_at: Option<f64>,
     /// When the last pulse started, as the engine stamped it once the device's
@@ -210,6 +213,7 @@ pub fn spawn(
             signals: shared.signals.clone(),
             progress: shared.progress.clone(),
             sim_speed: plan.sim_speed,
+            live: data.live.clone(),
         };
         let engine = (plan.engine)(&ctx);
         let mut a = Actor {
@@ -219,6 +223,7 @@ pub fn spawn(
             engine,
             view: initial,
             lock: None,
+            above_spec_confirmed: false,
             started: None,
             ended_at: None,
             last_start: None,
@@ -346,8 +351,13 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm { ack, ctx, reply } => {
-                let r = self.arm_cmd(ack, ctx);
+            Cmd::Arm {
+                ack,
+                above_spec_confirmed,
+                ctx,
+                reply,
+            } => {
+                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -411,7 +421,12 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(
+        &mut self,
+        ack: Option<Signed>,
+        above_spec_confirmed: bool,
+        ctx: ArmContext,
+    ) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -423,7 +438,26 @@ impl Actor {
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
         }
+        if above_spec_confirmed {
+            self.confirm_above_spec(&ctx.by);
+        }
         self.arm(ack, ctx)
+    }
+
+    /// The operator confirmed that this run goes above the test spec: logged, and
+    /// asked for once a run.
+    fn confirm_above_spec(&mut self, by: &str) {
+        let Some(above) = self.plan.cfg.test_spec().above() else {
+            return;
+        };
+        if std::mem::replace(&mut self.above_spec_confirmed, true) {
+            return;
+        }
+        self.shared.add_log_data(
+            "note",
+            format!("confirmed by {by}: {}", above.message()),
+            Some(json!({"by": by, "above_spec": above.to_json()})),
+        );
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
@@ -439,7 +473,7 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!(
-                "started; identification at {} dB, at most {} V pk",
+                "started; identification at {} dB against the full-level synthesis, at most {} V pk",
                 num(self.plan.cfg.sysid_level_db),
                 num(super::config::round(
                     self.plan.cfg.identification_vpk_cap(),
@@ -490,6 +524,13 @@ impl Actor {
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let by = ctx.by.clone();
         let cfg = self.plan.cfg.clone();
+        if let Some(above) = cfg
+            .test_spec()
+            .above()
+            .filter(|_| !self.above_spec_confirmed)
+        {
+            return Err(above.unconfirmed());
+        }
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
         // already under its free-space floor.
@@ -590,8 +631,13 @@ impl Actor {
         // The controller's own lines first, so the log is in the order things
         // happened.
         self.forward_log();
-        // The identification is the streams' first shot, whatever came of it.
-        if let Some(k) = self.shots_begun().checked_sub(1) {
+        // The streams' first shots: the steps to the identification's level, then the
+        // identification, whatever came of it.
+        let (begun, steps) = (self.shots_begun(), self.engine.identification_steps());
+        for k in 0..begun.min(steps) {
+            self.name_shot(k, Shot::LevelStep);
+        }
+        if let Some(k) = begun.checked_sub(1).filter(|k| *k >= steps) {
             let level_db = self.plan.cfg.sysid_level_db;
             self.name_shot(k, Shot::Identification { level_db });
         }
@@ -601,6 +647,7 @@ impl Actor {
         }
         if r.is_ok() {
             self.prerun_checks();
+            self.review_identification();
         }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
@@ -635,6 +682,20 @@ impl Actor {
             Some(crate::prerun::log_data(&checks)),
         );
         self.view.checks = Some(std::sync::Arc::new(checks));
+    }
+
+    /// The identification's review: into the state, and into the log (so the record) whole.
+    fn review_identification(&mut self) {
+        let Some(review) = self.engine.review() else {
+            return;
+        };
+        let shown = review.to_json();
+        self.shared.add_log_data(
+            "note",
+            format!("identification review: {}", review.summary()),
+            Some(json!({"action": "identification_review", "review": shown})),
+        );
+        self.view.review = Some(Arc::new(shown));
     }
 
     fn seed(&mut self) {

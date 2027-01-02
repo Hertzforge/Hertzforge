@@ -118,6 +118,21 @@ These hold for new and changed screens. A screen that differs is brought to them
 11. Colors, sizes, weights and corners come from `ui/src/lib/theme/tokens.css`, and a test fails on a name that is not there. A control drawn in two places is one component or one shared class.
 12. A test type uses the shared frame, section names and order (Channels, its own sections, Identification, Schedule, Control, Limits, Run Record).
 
+### Panes and the Project
+
+`docs/shell-layout.md` has the pattern and how to add to it. A test reads every component and fails on a screen that does its own.
+
+1. The project pane is the shell's, at the far left of every workspace, with the package menu beside it. No workspace draws a project tree or a file menu of its own.
+2. Every side column and bottom pane is `Pane.svelte`, with a row in `PANES`. It folds by an arrow toward its edge to a strip with its name, sizes by its edge from the pointer and the keyboard, and keeps its state in the one stored record.
+3. Nothing has a Hide, Show, More or Less button of its own. A card is `FoldCard.svelte`, a section is `Section.svelte` or `details`, a row opens with `RowArrow.svelte`. The words are Fold and Open.
+4. An X never folds and an arrow never discards.
+5. With a run live, a Stop and an Abort can be seen and pressed whatever is folded, sized or opened, and the keys that abort work from anywhere. A new thing that can cover a run screen goes in the list of `tools/e2e-sim/reach_mock.mjs`.
+6. A screen lays itself out by the room it has (`@container workspace`), never by the window's width.
+7. Anything a workspace makes goes into the project. One click in the tree selects and a double-click opens, in every workspace.
+8. A project's name, article, operator and units are asked for in one form, `ProjectForm.svelte`, and nothing is asked over a live run.
+9. The tree is arranged by `project/testTree.ts`, and every object of the project is in it exactly once. A new kind of object gets its section there.
+10. A test module's store tells the project when its setup was applied (`applied`) and its run ended. The project never holds up or fails what the control service was asked to do.
+
 ## Style
 
 - Comments and docstrings explain why, especially where the obvious choice was tried and rejected. Match the surrounding density.

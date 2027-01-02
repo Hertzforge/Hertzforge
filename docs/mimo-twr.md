@@ -467,7 +467,9 @@ envelopes, each control's error by play, the drives against their ceilings, the 
 against their bounds, every play's readings in a table that sorts, the identified gains, the identification with the
 prediction, and the law's reported values. The time plots show the last play as measured; the
 service keeps the last eight plays' records (fewer when they are long), and the scope follows the
-play in flight. Pass and miss differ by a mark and a word as well as by
+play in flight. **Control Error**, from **+ Plot**, draws how far each control was from its target on
+the last play, in dB by third-octave band about a flat line: the four controls furthest out, or the
+one picked. A play is judged over its record, so no bounds are drawn by frequency. Pass and miss differ by a mark and a word as well as by
 color.
 
 ## What a Run Saves
@@ -494,8 +496,8 @@ switch), the channel table as it was used, and the law. Then:
 The run's log holds the arm, the identification and any coherence hold, the prediction and its
 hold with your answers, each play with its level, each law call, miss and fault, level changes and
 your actions, overloads, alarms and trips naming a channel, the repeats, stop or abort, and how the
-run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. **Open in
-Analysis** turns the folder into a project, with each reference as a transient reference and the
+run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. Once it has
+ended it is added to the open project, and **Open in Analysis** shows it there, with each reference as a transient reference and the
 identification as an FRF and a coherence; the time response comparison and the fatigue tools then
 work on the finished run.
 

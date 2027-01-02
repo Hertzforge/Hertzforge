@@ -9,6 +9,7 @@
 	import { moduleOf, SPECIFY, workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { fuzzyMatch, highlightRuns, listRank } from './fuzzy';
+	import { PANES, panes, type PaneId } from './pane/panes.svelte';
 	import Icon, { type IconName } from './Icon.svelte';
 
 	interface Props {
@@ -83,11 +84,21 @@
 				id: 'act:new-project',
 				group: 'Actions',
 				title: 'New Project',
-				subtitle: 'An empty project in place of this one',
+				subtitle: 'A new project in place of this one',
 				keywords: 'new empty blank start project file',
 				icon: 'dataset',
-				disabledReason: app.analysis.isOpen ? null : 'Analysis service is not connected',
-				run: () => void app.project.newProject()
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.project.bringing ? 'The project of this page is still being brought back' : null,
+				run: () => app.project.showForm('new')
+			},
+			{
+				id: 'act:project-details',
+				group: 'Actions',
+				title: 'Project Details',
+				subtitle: 'Name, test article, operator, units and notes',
+				keywords: 'article part serial number operator notes rename',
+				icon: 'dataset',
+				disabledReason: !app.analysis.isOpen ? 'Analysis service is not connected' : app.landing?.page ? 'No project is open' : null,
+				run: () => app.project.showForm('details')
 			},
 			{
 				id: 'act:retry',
@@ -114,6 +125,18 @@
 						} satisfies Command
 					]
 				: []),
+			...([...panes.drawn, 'menu'] as PaneId[]).map((id): Command => {
+				const verb = panes.folded(id) ? 'Open' : 'Fold';
+				return {
+					id: `act:pane-${id}`,
+					group: 'Actions',
+					title: `${verb} ${PANES[id].title}`,
+					subtitle: 'Pane',
+					keywords: 'pane panel hide show collapse expand',
+					icon: 'action',
+					run: () => panes.set(id, verb === 'Fold')
+				};
+			}),
 			...(['system', 'dark', 'light'] as const).map(
 				(t): Command => ({
 					id: `act:theme-${t}`,

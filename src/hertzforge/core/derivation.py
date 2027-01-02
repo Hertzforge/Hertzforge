@@ -47,6 +47,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
@@ -83,7 +84,17 @@ from .person_name import same_name
 from .progress import Cancelled
 from .ranges import digits, lasting
 from .remembered import Remembered
-from .specify_findings import SEVERITIES, FindingName, SpecifyFinding, as_one, key_of, ways_out
+from .screen_cautions import FEWER_PEAKS, PEAKS_PLAYED, cautioned
+from .specify_findings import (
+    SEVERITIES,
+    FindingName,
+    SpecifyFinding,
+    as_one,
+    first_few,
+    key_of,
+    severity_of,
+    ways_out,
+)
 from .wording import Needs, at_revision, count_of, unmarked
 
 #: the record's schema
@@ -441,6 +452,8 @@ def _renamed_quality(entry: dict[str, Any], old: str, new: str, known: Collectio
                  'effect': follow(held.get('effect', ''))}
         if (held.get('details') or {}).get('facts'):
             moved['details'] = {**held['details'], 'facts': follow_all(held['details']['facts'])}
+        if (held.get('details') or {}).get('sheet'):
+            moved['details'] = {**moved['details'], 'sheet': follow(held['details']['sheet'])}
         after = SpecifyFinding.from_dict(
             {**moved, 'record_name': moved['record_name'] or follow(entry['record'])})
         entry['findings'][k] = moved
@@ -515,11 +528,14 @@ def _form() -> dict[str, Any]:
     undone = {'what': TEXT, 'by': {'by': TEXT}, 'at': TEXT, 'number?': COUNT, 'step?': step,
               'instead?': [[TEXT]], 'place?': COUNT, 'count?': COUNT, 'back?': COUNT,
               'act?': COUNT, 'order?': [COUNT], 'acceptance?': acceptance, 'text?': TEXT}
+    line = {'text': TEXT, 'known_difference': FLAG, 'by': {'by': TEXT}, 'at': TEXT,
+            'carried_from?': TEXT}
+    undone['line?'] = line
     return {'environment?': TEXT, 'event?': TEXT, 'event_held?': Maybe(group),
             'revision?': Maybe(TEXT), 'supersedes?': Maybe(group),
             'specification?': Maybe(named), 'issued?': Maybe({'by': TEXT, 'at': TEXT, 'at_station?': TEXT}),
             'created?': TEXT, 'software?': TEXT, 'steps?': [step],
-            'acceptances?': [acceptance], 'history?': [undone]}
+            'acceptances?': [acceptance], 'history?': [undone], 'sheet_lines?': [line]}
 
 
 #: the hashes of records read last (`DerivationRecord.sha256`). This project's own
@@ -586,6 +602,7 @@ class DerivationRecord:
         self._steps: list[dict[str, Any]] = []
         self._acceptances: list[dict[str, Any]] = []
         self._history: list[dict[str, Any]] = []
+        self._sheet_lines: list[dict[str, Any]] = []
         self._seal: str | None = None
         #: how it came by import (`core.brought_in`), not part of what it says; None for one made here
         self.brought: dict[str, Any] | None = None
@@ -614,6 +631,13 @@ class DerivationRecord:
         return lazy_copy(standing(self, self._acceptances))
 
     @property
+    def sheet_lines(self) -> list[dict[str, Any]]:
+        """The lines a person or an agent added to the sheet's Assumptions and Known Differences
+        (`add_sheet_line`), oldest first, as copies: each with `text`, `known_difference`, `by`
+        (who, as a choice has it), `at` and, for one of an earlier revision, `carried_from`."""
+        return lazy_copy(self._sheet_lines)
+
+    @property
     def history(self) -> list[dict[str, Any]]:
         """What stood in the record and does not any more, oldest first, as
         copies. Each has `what`, one of `UNDONE`, `by` and `at`; a step that
@@ -626,7 +650,7 @@ class DerivationRecord:
         (`as_one_act`). One undone has in `back` the entry, from 1, that was
         taken back, and no `step` where that one was only taken out. An
         acceptance withdrawn has `acceptance`
-        and the `text` of why."""
+        and the `text` of why, and a line taken back off the sheet's list `line`."""
         return lazy_copy(self._history)
 
     @property
@@ -661,7 +685,8 @@ class DerivationRecord:
         return {'schema': SCHEMA, **{name: getattr(self, name) for name in self._MEMBERS},
                 'steps': self._steps, 'acceptances': self._acceptances,
                 # said only where there is some, so a record without hashes as it did
-                **({'history': self._history} if self._history else {})}
+                **({'history': self._history} if self._history else {}),
+                **({'sheet_lines': self._sheet_lines} if self._sheet_lines else {})}
 
     def to_json(self) -> str:
         """The record's canonical JSON (`from_json` reads it)."""
@@ -707,6 +732,7 @@ class DerivationRecord:
         out._steps = list(held.get('steps', ()))
         out._acceptances = list(held.get('acceptances', ()))
         out._history = list(held.get('history', ()))
+        out._sheet_lines = list(held.get('sheet_lines', ()))
         if out.issued is not None:
             out._seal = out.sha256 if seal is None else seal
         return out
@@ -1321,6 +1347,79 @@ class DerivationRecord:
         self._history.append({'what': 'withdrawn', 'by': choice('person', by), 'at': now(),
                               'text': _text(text or ''), 'acceptance': acceptance})
 
+    def add_sheet_line(self, text: str, by: str | Mapping[str, Any],
+                       known_difference: bool = False) -> None:
+        """Add a line to what the specification sheet lists under Assumptions and Known Differences
+        (`core.assumptions`), beside those the findings say themselves. It settles no finding and
+        holds no issue; the sheet marks it as added, with who added it.
+
+        Parameters
+        ----------
+        text : str
+            The line, a sentence. It is kept as one line.
+        by : str or mapping
+            The person who adds it, by name, or an agent, as `choice` gives it.
+        known_difference : bool, default False
+            Whether it is of a difference that is known, and not an assumption.
+        """
+        self._open()
+        who = self._adds(by, 'a line added to the sheet names the person who adds it')
+        said = ' '.join(_text(text).split())
+        if not said:
+            raise Needs('a line added to the sheet is a sentence, and this one is empty', 'text')
+        if any(each['text'] == said for each in self._sheet_lines):
+            raise Needs(f'the list has that line already: {said}', 'text')
+        self._sheet_lines.append({'text': said, 'known_difference': bool(known_difference),
+                                  'by': who, 'at': now()})
+
+    def take_back_sheet_line(self, line: int | str, by: str | Mapping[str, Any]) -> str:
+        """Take a line that was added off the sheet's list. Both acts stay in the record
+        (`history`). An agent takes back only what an agent added.
+
+        Parameters
+        ----------
+        line : int or str
+            Its number among those added, from 1, or its words.
+        by : str or mapping
+            Who takes it back, as `add_sheet_line` has it.
+
+        Returns
+        -------
+        str
+            Its words.
+        """
+        self._open()
+        who = self._adds(by, 'taking a line back names the person who does it')
+        at = self._line_at(line)
+        if who['by'] == 'agent' and self._sheet_lines[at]['by']['by'] != 'agent':
+            raise Needs('a person added that line, and an agent takes back only what an agent '
+                        'added', 'line')
+        held = self._sheet_lines.pop(at)
+        self._history.append({'what': 'line_taken_back', 'by': who, 'at': now(), 'line': held})
+        return str(held['text'])
+
+    def _line_at(self, line: int | str) -> int:
+        """Which of the lines that were added is meant, by its words or its number from 1."""
+        if not self._sheet_lines:
+            raise Needs('no line was added to the list, so there is none to take back. What the '
+                        'findings say themselves stays on it', 'line')
+        said = ' '.join(_text(str(line)).split())
+        at = next((k for k, each in enumerate(self._sheet_lines) if each['text'] == said), None)
+        if at is None and said.isdecimal() and 1 <= int(said) <= len(self._sheet_lines):
+            at = int(said) - 1
+        if at is None:
+            raise Needs(f'{count_of(len(self._sheet_lines), "line", verb="were")} added, numbered '
+                        f'from 1, and none is {said!r}', 'line')
+        return at
+
+    @staticmethod
+    def _adds(by: str | Mapping[str, Any], missing: str) -> dict[str, Any]:
+        """Who adds a line or takes one back: a person by name, or an agent."""
+        if isinstance(by, Mapping) and by.get('by') == 'agent':
+            return checked_choice(by)
+        name = by.get('name') if isinstance(by, Mapping) else by
+        return choice('person', _signer(name or '', missing))
+
     def replaced(self, name: str, sha256: str) -> tuple[str, str] | None:
         """What stands for a product of a step that is not in the record any
         more: the name and hash of what it was replaced with, however often;
@@ -1404,7 +1503,9 @@ class DerivationRecord:
               earlier: Mapping[str, Any] | None = None,
               tailoring: Mapping[str, Any] | None = None,
               chain: Iterable[Mapping[str, Any]] | None = None,
-              at_station: str = '') -> str:
+              at_station: str = '',
+              assumptions: Iterable[Mapping[str, Any]] | None = None,
+              system_data: Iterable[Mapping[str, Any]] | None = None) -> str:
         """Freeze the record as an issued revision.
 
         Parameters
@@ -1441,6 +1542,14 @@ class DerivationRecord:
         at_station : str, optional
             The name the person at the station gave there, kept as
             `issued['at_station']` only where it is another than `by`.
+        assumptions : iterable of mapping, optional
+            Each sentence the specification sheet lists under Assumptions and
+            Known Differences (`core.assumptions.at_issue`), kept as
+            `issued['assumptions']`; absent where there is none.
+        system_data : iterable of mapping, optional
+            What a component's specification came from the system by
+            (`core.system_data.at_issue`), kept as `issued['system_data']`;
+            absent where it rests on no map.
 
         Returns
         -------
@@ -1471,7 +1580,9 @@ class DerivationRecord:
                        **({} if findings is None else {'findings': plain(list(findings))}),
                        **({} if earlier is None else {'earlier': plain(earlier)}),
                        **({} if tailoring is None else {'tailoring': plain(tailoring)}),
-                       **({'chain': plain(list(chain))} if chain else {})}
+                       **({'chain': plain(list(chain))} if chain else {}),
+                       **({'assumptions': plain(list(assumptions))} if assumptions else {}),
+                       **({'system_data': plain(list(system_data))} if system_data else {})}
         self._seal = self.sha256
         return revision
 
@@ -1533,6 +1644,8 @@ class DerivationRecord:
             out._steps = out._steps[:len(kept)]
         out._acceptances = [{'carried_from': self.revision, **copy.deepcopy(each)}
                             for each in self._acceptances if each.get('of')]
+        out._sheet_lines = [{'carried_from': self.revision, **copy.deepcopy(each)}
+                            for each in self._sheet_lines]
         for old, new in self.aliases.items():
             out.rename_source(old, new)
         # through names nothing has, so two that swapped do not meet
@@ -1740,9 +1853,11 @@ def _agent_s(step: Mapping[str, Any]) -> bool:
         chosen['by'] == 'agent' and 'policy' in chosen for chosen in step['chosen'].values())
 
 
-#: what became of a step or an acceptance that is in a record's history and not in the record
+#: what became of a step, an acceptance or a line added to the sheet's list that is in a record's
+#: history and not in the record
 UNDONE = {'done_again': 'Done again', 'taken_out': 'Taken out', 'undone': 'Undone',
-          'not_kept': 'Not kept for this revision', 'withdrawn': 'Withdrawn'}
+          'not_kept': 'Not kept for this revision', 'withdrawn': 'Withdrawn',
+          'line_taken_back': 'Taken back off the sheet'}
 
 
 def finding_id(finding: str) -> str:
@@ -1792,6 +1907,12 @@ class OpenFinding(NamedTuple):
     issued_as : str
         The revision that was issued with it open, for a finding of an issued
         record; '' for any other. It is settled in the next revision.
+    sheet : str
+        Its sentence for the specification sheet's Assumptions and Known Differences
+        (`core.assumptions`), the finding's `details['sheet']`; '' for one that has none, and for
+        one of another derivation, which is told from there.
+    known_difference : bool
+        Whether that sentence is of a difference that is known, and not of an assumption.
 
     Notes
     -----
@@ -1815,6 +1936,8 @@ class OpenFinding(NamedTuple):
     said: str = ''
     about: str = ''
     issued_as: str = ''
+    sheet: str = ''
+    known_difference: bool = False
 
     @property
     def id(self) -> str:
@@ -1884,6 +2007,8 @@ WHY_NOT_ACCEPTED: dict[str, str] = {
     'input_blocked': 'It is open in the derivation this one reads, and is settled there.',
     'product_missing': '', 'no_test_time': '', 'no_floor': '', 'no_shock_count': '',
     'no_check': '', 'check_time': '',
+    # behind a component's environment (`core.component_environment.since_mapped`)
+    'mapped_since': '',
     'unit_not_stated': 'A level in no known unit cannot be run.',
     # several of these as one (`service.stale_together`), of which one or more cannot be accepted
     'steps_stale': 'At least one of these steps used what was replaced. Only doing it again makes '
@@ -1960,11 +2085,35 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
     one by name leaves the data as they are, and settles it also where a
     reduction of the record recorded it (`_found_by_steps`). Each is of the
     record as it is, so one accepted is open again once that is another; what
-    was only decided of its findings does not make it another."""
-    from .screen_record import named, screen_of
+    was only decided of its findings does not make it another. One of the
+    quality of the data is a caution with its sentence for the sheet
+    (`core.screen_cautions`), one whose default is in force too: what that
+    took out of the record is to be said."""
+    from .screen_record import in_default, named
     from .screen_record import waiting as unsettled
 
     out = []
+    read = _read_alike(steps)
+    for name, k, screen in screened_now(objects, steps):
+        out += [OpenFinding('screen', named(finding, name),
+                            f'{proposed}. It is finding {number} of {name}'
+                            if proposed and 'name_another_pair' in finding.actions else
+                            f'{proposed}, with Apply Action, finding {number} of {name}' if proposed
+                            else f'Look at finding {number} of {name}', True,
+                            severity_of(finding.kind, finding.person_only), step=k,
+                            of=(read(content_hash(objects[name])),),
+                            said=finding.in_words(named(finding, name)), kind=finding.kind,
+                            **_for_sheet(cautioned(replace(finding, record_name=name))))
+                for number, finding, proposed in (*unsettled(screen), *in_default(screen))]
+    return list(dict.fromkeys(out))
+
+
+def screened_now(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]
+                 ) -> list[tuple[str, int, Mapping[str, Any]]]:
+    """Each screened record the steps made that stands, with the step that made it, from 0, and its
+    screen."""
+    from .screen_record import screen_of
+
     made = {entry['name']: k for k, step in enumerate(steps) if step['stage'] == 'screen'
             for entry in step['produced']}
     # the last screen of a record stands in for one it was not made over
@@ -1975,20 +2124,9 @@ def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
            and step is not last[tuple(entry['name'] for entry in step['reads'])]
            for entry in step['produced']}
     current = {entry['name'] for step in last.values() for entry in step['produced']}
-    read = _read_alike(steps)
-    for name, k in made.items():
-        screen = screen_of(objects.get(name)) if name in objects else None
-        if screen is None or name in old - current:
-            continue
-        out += [OpenFinding('screen', named(finding, name),
-                            f'{proposed}. It is finding {number} of {name}'
-                            if proposed and 'name_another_pair' in finding.actions else
-                            f'{proposed}, with Apply Action, finding {number} of {name}' if proposed
-                            else f'Look at finding {number} of {name}', True, step=k,
-                            of=(read(content_hash(objects[name])),),
-                            said=finding.in_words(named(finding, name)), kind=finding.kind)
-                for number, finding, proposed in unsettled(screen)]
-    return list(dict.fromkeys(out))
+    screens = [(name, k, screen_of(objects.get(name)) if name in objects else None)
+               for name, k in made.items() if name not in old - current]
+    return [(name, k, screen) for name, k, screen in screens if screen is not None]
 
 
 def _read_alike(steps: Sequence[Mapping[str, Any]]) -> Callable[[str], str]:
@@ -2083,7 +2221,8 @@ def marked_again(steps: Sequence[Mapping[str, Any]]) -> set[int]:
 
 #: what a step reads beside the data it works on, by the parameter that names it: two steps that
 #: share nothing else are two pieces of work, and not one done again
-_BESIDE = frozenset({'article_model', 'frfs', 'geometry', 'policy', 'shapes'})
+_BESIDE = frozenset({'article_model', 'component', 'frfs', 'geometry', 'item', 'map', 'policy',
+                     'region', 'shapes', 'structure'})
 #: the operations past Screen and Reduce that work on each record by itself, as those stages do
 _EACH_RECORD = frozenset({'project.lift_tones'})
 
@@ -3099,10 +3238,38 @@ class _Stand(dict):
             self.names_behind: Callable[[str], list[str]] = objects.names_behind
 
 
+def standing_at_issue(objects: Mapping[str, Any], record: DerivationRecord, environment: Any,
+                      event: Mapping[str, Any] | None, specification: str
+                      ) -> list[tuple[OpenFinding, dict[str, Any] | None]]:
+    """Each finding of what an open record made that is open now, with None, and each a person
+    accepted, with the acceptance."""
+    left = {each.finding for each in open_findings(objects, record, environment, event,
+                                                   specification)}
+    bare = copy.deepcopy(record)
+    bare._acceptances = []
+    out: list[tuple[OpenFinding, dict[str, Any] | None]] = []
+    for each in open_findings(_Stand(objects, record, bare), bare, environment, event,
+                              specification):
+        given = None if each.finding in left else next(
+            (held for held in reversed(record.acceptances)
+             if accepts(held, each.finding, each.of)), None)
+        if each.finding in left or given is not None:
+            out.append((each, given))
+    return out
+
+
+def acceptance_kept(given: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """What an issue keeps of an acceptance: who, when, why, and the revision it came from."""
+    return None if given is None else {
+        key: given[key] for key in ('by', 'at', 'text', 'carried_from') if key in given}
+
+
 def findings_at_issue(objects: Mapping[str, Any], record: DerivationRecord, environment: Any,
-                      event: Mapping[str, Any] | None, specification: str,
-                      approved_by: str = '') -> list[dict[str, Any]]:
+                      event: Mapping[str, Any] | None, specification: str, approved_by: str = '',
+                      standing: Iterable[tuple[OpenFinding, dict[str, Any] | None]] | None = None
+                      ) -> list[dict[str, Any]]:
     """Everything an issue knows of: each finding open now, and each a person accepted.
+    `standing` is `standing_at_issue` of the same, where the caller has it.
 
     Returns
     -------
@@ -3112,27 +3279,17 @@ def findings_at_issue(objects: Mapping[str, Any], record: DerivationRecord, envi
         `text`, why in their words, with `carried_from` for one of an earlier revision. What an
         agent chose and `approved_by` approves with the issue has that name as `approved_by`.
     """
-    left = {each.finding for each in open_findings(objects, record, environment, event,
-                                                   specification)}
-    bare = copy.deepcopy(record)
-    bare._acceptances = []
+    if standing is None:
+        standing = standing_at_issue(objects, record, environment, event, specification)
     out = []
-    for each in open_findings(_Stand(objects, record, bare), bare, environment, event,
-                              specification):
-        given = None
-        if each.finding not in left:
-            given = next((held for held in reversed(record.acceptances)
-                          if accepts(held, each.finding, each.of)), None)
-            if given is None:
-                continue
+    for each, given in standing:
         out.append({
             'id': each.id, 'kind': each.kind, 'stage': each.stage,
             'step': each.step, 'steps': list(each.steps), 'finding': str(each.finding),
             **({'key': key} if (key := getattr(each.finding, 'key', '')) else {}),
             'said': each.words, 'effect': each.effect,
             'action': each.action, 'severity': each.severity,
-            'accepted': None if given is None else {
-                key: given[key] for key in ('by', 'at', 'text', 'carried_from') if key in given},
+            'accepted': acceptance_kept(given),
             **({'approved_by': approved_by} if approved_by and each.kind == 'agent_chose'
                else {})})
     return out
@@ -3578,7 +3735,8 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
     one that a person's leaving its record out, or accepting its use, settled
     (`settled_in_use`). One a reduction repeats from a screened record has the
     name it has there, so accepting it once settles both."""
-    out = []
+    out: list[OpenFinding] = []
+    mapped: list[tuple[SpecifyFinding, OpenFinding]] = []
     steps, settled = record.steps, settled_in_use(record, specification)
     # what was found of a record marked again since, but by an agent alone after a person
     replaced = {(k, name) for (k, name), later in _marked_since(steps).items()
@@ -3598,14 +3756,54 @@ def _found_by_steps(record: DerivationRecord, stale: Collection[int],
                 if at is None or at in stale:
                     continue
                 name = _finding_name(step, found)
-                out.append(OpenFinding(
+                one = OpenFinding(
                     step['stage'], name,
                     SAID_ONLY.get(found.kind) or as_one(
                         ways_out(found), f'do step {at + 1} again{CLEARED_BY.get(found.kind, "")}'),
                     True, found.severity, at, '' if found.measured is None else found.effect,
                     _content_of(step, entry['record'], name), kind=found.kind,
-                    said=found.in_words(name)))
-    return out
+                    said=found.in_words(name), **_for_sheet(found))
+                if found.kind == 'rests_on_mapping':
+                    mapped.append((found, one))
+                else:
+                    out.append(one)
+    return out + _mapped_once(record, mapped)
+
+
+def _mapped_once(record: DerivationRecord, mapped: Sequence[tuple[SpecifyFinding, OpenFinding]]
+                 ) -> list[OpenFinding]:
+    """That a derivation rests on mapped records, said once with the records counted, where its steps
+    found it of several things they read. It is of the first of them and not of what was made of
+    those, so a step after them does not make it another finding."""
+    left = [(found, one) for found, one in mapped if not any(
+        accepts(held, one.finding, one.of) for held in record.acceptances)]
+    if len({one.finding for _found, one in left}) < 2:
+        return [one for _found, one in left]
+    named = {found.record_name for found, _one in left}
+    came: dict[str, set[str]] = {}                  # which of those each thing the steps made is made of
+    for step in record.steps:
+        for k, each in enumerate(step['produced']):
+            came[each['name']] = {name for read in made_from(step, k)
+                                  for name in (*came.get(read, ()), read) if name in named}
+    first = [each for each in left
+             if not came.get(each[0].record_name, set()) - {each[0].record_name}] or left
+    names = list(dict.fromkeys(found.record_name for found, _one in first))
+    of = tuple(sorted({each for _found, one in first for each in one.of}))
+    after = ' and what is made of ' + ('it' if len(names) == 1 else 'them') if len(first) < len(
+        left) else ''
+    effects = ' '.join(dict.fromkeys(found.effect for found, _one in first))
+    if len(names) > 1:
+        effects = effects.replace('It was ', 'Each was ')
+    return [first[0][1]._replace(
+        finding=_of('rests_on_mapping', f'Rests on a mapping, {count_of(len(names), "record")}: '
+                    f'{first_few(names)}{after}. {effects}'.rstrip('.'), 'records', of), of=of, said='',
+        action='Add gauges where the test is controlled and map the records again')]
+
+
+def _for_sheet(found: SpecifyFinding) -> dict[str, Any]:
+    """What a finding says of itself for a specification sheet, as members of an `OpenFinding`."""
+    return {'sheet': str(found.details.get('sheet') or ''),
+            'known_difference': bool(found.details.get('known_difference'))}
 
 
 def _said_from(step: Mapping[str, Any], k: int) -> list[str] | None:
@@ -4001,6 +4199,24 @@ _SOURCE_PARAMS = ('source', 'more', 'data', 'records')
 _CHECK_AS_READ = ('project.reduce_shocks', 'project.limit_shocks')
 
 
+def _own_and_below(objects: Mapping[str, Any], record: DerivationRecord) -> tuple[str, ...]:
+    """The environment of a derivation and those it rests on, one under the other, by the names
+    they have now: a component's rests on the system's, and one of its axes on the component's."""
+    out = [record.aliases.get(record.environment, record.environment)]
+    while (below := getattr(objects.get(out[-1]), 'rests_on', None)) \
+            and below['environment'] not in out:
+        out.append(below['environment'])
+    return tuple(out)
+
+
+def _listed_below(objects: Mapping[str, Any], record: DerivationRecord, environment: Any
+                  ) -> list[Mapping[str, Any]]:
+    """Every source an event of a derivation's environment lists, or one of the system's."""
+    lives = [environment, *(objects.get(each) for each in _own_and_below(objects, record)[1:])]
+    return [source for life in lives for event in getattr(life, 'events', ())
+            for source in event['sources']]
+
+
 def _first_reads(objects: Mapping[str, Any], record: DerivationRecord, specification: str,
                  seen: set[tuple[int, str]]) -> list[tuple[DerivationRecord, int, str]]:
     """(record, step, name) where each object a specification rests on, and no step made, is
@@ -4012,8 +4228,8 @@ def _first_reads(objects: Mapping[str, Any], record: DerivationRecord, specifica
     makers: dict[str, tuple[DerivationRecord, str]] = {}
     for each in objects.values():
         if isinstance(each, DerivationRecord) and each is not record \
-                and each.aliases.get(each.environment, each.environment) \
-                == record.aliases.get(record.environment, record.environment):
+                and each.aliases.get(each.environment, each.environment) in _own_and_below(
+                    objects, record):
             for step in each._steps:
                 for made in step['produced']:
                     makers.setdefault(made['sha256'], (each, made['name']))
@@ -4089,8 +4305,7 @@ def _inputs_silent(objects: Mapping[str, Any], record: DerivationRecord, environ
     """What a step read beside the sources, a frequency response say, that does not say whether it
     was measured or simulated: the sheet says of it that simulated data is not ruled out. A
     source is asked its own at Sources, and to be listed first where it is not."""
-    told = {source['object'] for event in getattr(environment, 'events', ())
-            for source in event['sources']}
+    told = {source['object'] for source in _listed_below(objects, record, environment)}
     steps, silent = record._steps, {}
     makers = _makers(steps)
     for k in sorted(_rests_on(steps, specification, True)):
@@ -4121,8 +4336,8 @@ def _sources_unseen(objects: Mapping[str, Any], record: DerivationRecord, enviro
     from .screen_record import screen_of
 
     screened = _looked_at(objects)
-    classes = {source['object']: source['class'] for event in getattr(environment, 'events', ())
-               for source in event['sources']}
+    classes = {source['object']: source['class']
+               for source in _listed_below(objects, record, environment)}
     listed = set(classes)
     provenance = getattr(objects, 'provenance', {})
     out: list[OpenFinding] = []
@@ -4322,6 +4537,16 @@ def _chosen_said(step: Mapping[str, Any], name: str) -> str:
     return label if len(said) > 60 or '\n' in said else f'{label} {said}'
 
 
+def agent_chose_said(steps: Sequence[Mapping[str, Any]], chosen: Sequence[tuple[int, str]],
+                     values: Sequence[tuple[str, str]] = ()) -> str:
+    """What an agent chose, in words: the (step, param) of `steps`, and the (event or source, value)
+    of an environment."""
+    return 'An agent chose ' + '; '.join([
+        *(f'in step {k + 1}: ' + ', '.join(_chosen_said(steps[k], param) for at, param in chosen if at == k)
+          for k in dict.fromkeys(k for k, _param in chosen)),
+        *([', '.join(f'{_in_words(value)} of {of}' for of, value in values)] if values else [])])
+
+
 def _in_words(name: str) -> str:
     """The name of a value somebody chose as a person reads it, without the unit it ends in."""
     return re.sub(r'_(db|s|hz)$', '', name).replace('_', ' ')
@@ -4498,14 +4723,31 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
     waiting = ([] if environment is None or event is None
                else environment.unapproved(event['name']))
     if waiting:
-        say('sources', 'An agent chose ' + ', '.join(
-            f'{_in_words(value)} of {of}' for of, value in waiting),
+        say('sources', agent_chose_said((), (), waiting),
             'Look at each, and approve them to issue', False, kind='agent_chose',
             facts=['event', waiting])
+    if getattr(environment, 'rests_on', None) is not None and event is not None:
+        from .component_environment import since_mapped
+
+        since = since_mapped(objects, environment, event)
+        again = 'Derive Single-Axis Specifications' if 'axis' in environment.rests_on \
+            else 'Derive for a Component'
+        if since:
+            out.append(OpenFinding(
+                'reduce', _of('mapped_since', 'What the records are mapped from is not as it was: '
+                              + '; '.join(said for said, _content_of_it in since), since),
+                f'Bring everything up to date with {again}', True, 'look',
+                effect='What was mapped before is used as it was mapped.', kind='mapped_since',
+                sheet='What the records were mapped from was not as it was when they were mapped, and '
+                      'they were not mapped again: ' + '; '.join(said for said, _content in since) + '.'))
     if record is None:
         return out
     steps = record.steps
     rests = _rests_on(steps, specification)
+    from .component_environment import MAPPINGS
+    # what a component's environment mapped: what changed behind it is told once, above
+    mapping = set() if getattr(environment, 'rests_on', None) is None else {
+        k for k, step in enumerate(steps) if step['operation'] in MAPPINGS}
 
     def left(stale: Collection[int]) -> list[int]:
         """Those of these steps that no later run stands in for. One the specification rests on
@@ -4524,6 +4766,9 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         hashes.pop(name, None)                      # told by `_stale_steps`
     for name in (*gone, *kept):
         hashes.pop(name, None)                      # told of the source itself
+    for k in mapping:
+        for entry in steps[k]['reads']:
+            hashes.pop(entry['name'], None)         # told by `since_mapped`
     for k in left(record.invalidated(hashes)):
         say(steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
                                 f'{_content(hashes.values())})'), 'Do the step again', True, k,
@@ -4536,6 +4781,7 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         return f'step{"s" * (len(waits) != 1)} {", ".join(str(k + 1) for k in waits)}'
 
     for (name, sha256), touched in _links_changed(objects, steps).items():
+        touched = [k for k in touched if k not in mapping]
         waits = left(record.invalidated({}, touched))
         if waits:
             say(steps[waits[0]]['stage'],
@@ -4551,7 +4797,9 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
         now_hash = event_hash(event)
         used = {k: step['environment'] for k, step in enumerate(steps) if 'environment' in step}
         changes = [(('event', event['name']), f'The event {event["name"]}', now_hash,
-                    [k for k, each in used.items() if each['event'] != now_hash])]
+                    # a mapping uses nothing the event says of itself
+                    [k for k, each in used.items() if each['event'] != now_hash
+                     and k not in mapping])]
         changes += [(('source', name), f'What the event says of {name}', listed.get(name),
                      [k for k, each in used.items()
                       if name in each['sources'] and each['sources'][name] not in (
@@ -4626,8 +4874,8 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 if each not in told_already]
     if (event or {}).get('kind') == 'replication' or _replicated(steps, specification):
         # a record played as it was keeps its peaks: the finding is of a Gaussian test
-        out = [each._replace(severity='note', effect='The record is played as it was measured, so '
-                             'its high peaks are in the test.')
+        out = [each._replace(severity='note', effect=PEAKS_PLAYED,
+                             sheet=each.sheet.replace(FEWER_PEAKS, PEAKS_PLAYED))
                if each.kind == 'kurtosis' else each for each in out]
     # what is open in another derivation whose products were read is open here
     from .derivation_inputs import from_inputs
@@ -4653,16 +4901,26 @@ def _open_for(objects: Mapping[str, Any], record: DerivationRecord | None, envir
                 (f'Start again from revision {last["revision"]}, or see that what it '
                  'changed is here'), True, kind='revision_since',
                 facts=[last['revision'], record.supersedes['revision'], last['record_sha256']])
+    from .expansion_allowance import of_record
+
+    if any(each.kind == 'axis_tests_not_predicted' for each in out):
+        from .component_test import compared
+
+        if compared(objects, record):               # it was not known, and now it is
+            out = [each for each in out if each.kind != 'axis_tests_not_predicted']
+    error = of_record(objects, record)
+    if error is not None:
+        out.append(OpenFinding(
+            'margin_duration', error.name, 'Add an allowance for the error of the map, or make the map '
+            'again with another route', True, error.severity, effect=error.effect, kind=error.kind,
+            **_for_sheet(error)))
     out = _told_apart(out)
     out = [each for each in out if not (each.accepts and any(
         accepts(held, each.finding, each.of) for held in record.acceptances))]
     asked = record.unapproved()
     if asked:
         # accepting it by name would not do: issuing asks for the approval all the same
-        say('check_issue', 'An agent chose ' + '; '.join(
-            f'in step {k + 1}: ' + ', '.join(_chosen_said(steps[k], param)
-                                             for at, param in asked if at == k)
-            for k in dict.fromkeys(k for k, _param in asked)),
+        say('check_issue', agent_chose_said(steps, asked),
             'Look at each, and approve them to issue', False, kind='agent_chose',
             steps=dict.fromkeys(k for k, _param in asked),
             facts=['steps', [(param, k + 1) for k, param in asked]])

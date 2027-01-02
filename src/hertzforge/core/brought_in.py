@@ -34,6 +34,8 @@ def acts(obj: Any) -> int:
     """How many acts of a person an object says it holds; 0 for one of another kind. What is done
     at the station is added after them."""
     from .article_model import ArticleModel
+    from .component import Component
+    from .component_map import ComponentMap
     from .derivation import DerivationRecord
     from .environment import Environment
     from .report import Report
@@ -48,11 +50,17 @@ def acts(obj: Any) -> int:
         return len(obj.ledger['entries'])
     if isinstance(obj, DerivationRecord):
         return len(obj.as_dict()['acceptances']) + obj.frozen + sum(
-            map(_a_persons, (each for step in obj.steps for each in step['chosen'].values())))
+            map(_a_persons, (each for step in obj.steps for each in step['chosen'].values()))) + sum(
+            _a_persons(each['by']) for each in obj.sheet_lines)
     if isinstance(obj, Environment):
         return sum(len(each['revisions']) for each in obj.specifications) + sum(
             map(_a_persons, (chosen for event in obj.events for held in (event, *event['sources'])
                              for chosen in held.get('chosen', {}).values())))
+    if isinstance(obj, Component):
+        return sum(_a_persons(each['chosen']) for each in obj.stood)
+    if isinstance(obj, ComponentMap):
+        # a stated band is a person's judgement; what else was chosen is worked out from the data
+        return sum(_a_persons(each['chosen']) for each in obj.bands if each['route'] == 'stated')
     if isinstance(obj, Report):
         # what a person accepted, discarded, entered or named (`core.acts`), and each issue
         return len(obj.identity.get('record', ())) + _done_by_a_person([obj.blocks, obj.identity])

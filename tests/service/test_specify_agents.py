@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from issue_checks import accept_no_check
 
@@ -51,7 +52,8 @@ A_PERSONS = {'project.accept_derivation_finding', 'project.answer_changed_source
              'project.set_model_ledger', 'project.new_tailoring_policy',
              'project.sign_test_series', 'project.confirm_brought_in',
              'project.bring_up_to_date', 'project.remove_derivation_step',
-             'project.undo_last_step', 'project.withdraw_acceptance', 'project.same_channels'}
+             'project.undo_last_step', 'project.withdraw_acceptance', 'project.same_channels',
+             'project.state_stood'}
 #: a param by which somebody signs, accepts or approves, and what an agent's value of it does
 SIGNS = {'by', 'approve_agent', 'signed_by', 'accepted_by', 'approved_by', 'signature',
          'ledger_path', 'ledger'}
@@ -60,6 +62,8 @@ SIGNS_FOR_NO_ONE = {
     'project.tailor_specification': 'an agent is named as itself, whatever it sends',
     'project.import_article_model': 'a ledger is refused to an agent',
     'project.apply_finding_action': 'an agent is named as itself, whatever it sends',
+    'project.add_assumption': 'an agent is named as itself, whatever it sends',
+    'project.take_back_assumption': 'an agent is named as itself, whatever it sends',
 }
 #: a test series keeps who chose the values of each change itself
 SERIES = {'project.new_test_series', 'project.add_series_test', 'project.edit_series_test',
@@ -114,7 +118,8 @@ def test_every_operation_that_changes_a_project_records_who_chose():
     each value; or it keeps who chose in the service life; or it changes nothing kept."""
     keeps_it_itself = {'project.add_environment_event', 'project.edit_environment_event',
                        'project.add_environment_source', 'project.set_source_origin',
-                       'project.start_derivation'}
+                       'project.start_derivation',
+                       'project.check_component_map'}      # in the check the map holds
     named_in_the_journal = {'project.remove_environment_event',
                             'project.remove_environment_source',
                             'project.import_files',   # brings in files, and chooses nothing
@@ -183,7 +188,9 @@ def test_a_persons_acts_are_refused_on_every_route(seat, certificates):  # noqa:
              'project.undo_last_step': {'by': 'A. Person'},
              'project.bring_up_to_date': {'by': 'A. Person'},
              'project.withdraw_acceptance': {'finding': 'x', 'by': 'A. Person'},
-             'project.same_channels': {'pairs': 'a = b', 'by': 'A. Person'}}
+             'project.same_channels': {'pairs': 'a = b', 'by': 'A. Person'},
+             'project.state_stood': {'component': 'x', 'environment': 'x', 'event': 'x',
+                                     'source': 'x', 'stood': 'nothing'}}
     assert set(given) == A_PERSONS
 
     async def calls(client, made):
@@ -225,7 +232,9 @@ def test_only_the_known_requests_run_an_operation():
                if re.search(r'\bop\.run\(|\brun_operation\(', path.read_text(encoding='utf-8'))}
     assert callers <= {
         'server.py', 'ops_environment.py',
+        'ops_specify_derive_component.py',  # one mapping step a record, at its own level
         'ops_specify_flow.py',      # the stages' operations, at the level it has itself
+        'ops_specify_map.py',       # a map and its checks, made again as they were made
         'ops_specify_redo.py',      # the steps of a record, run again for a person
         'ops_specify_tailor.py',    # its own steps, one after another
         'ops_specify_tones.py',     # the text of a journal line
@@ -588,16 +597,28 @@ def test_nobody_records_by_hand_an_operation_that_records_itself(cruise):
 
 @pytest.fixture
 def ranged():
-    """A record a person screened with a range it goes beyond: a finding that blocks."""
-    p = scr.life({'Flight': scr.flawed()})
+    """A record a person screened, with a channel no check could be made of, a finding that blocks,
+    and with a range it goes beyond, a caution."""
+    p = scr.life({'Flight': unread()})
     scr.run(p, scr.SCREEN, derivation='Record', full_scale=2.0)
     return p
 
 
-def blocking(project, event='Cruise'):
+def unread():
+    """The flawed record, its last channel with a value lost in every second."""
+    held = scr.flawed()
+    held.ordinate[2, ::400] = np.nan
+    return held
+
+
+def standing(project, event='Cruise', severities=('blocks', 'look')):
     record, life = project['Record'], project['Life']
     return {each.finding for each in open_findings(project, record, life, life.event(event))
-            if each.severity == 'blocks' and each.accepts}
+            if each.severity in severities and each.accepts}
+
+
+def blocking(project, event='Cruise'):
+    return standing(project, event, ('blocks',))
 
 
 def again(project, agent=None, **given):
@@ -607,11 +628,12 @@ def again(project, agent=None, **given):
 @pytest.mark.parametrize('given', [{}, {'full_scale': 0.0}, {'full_scale': 1e6},
                                    {'signal': 'shock'}, {'source': 'Flight'}])
 def test_no_agents_re_run_clears_what_a_persons_screen_found(ranged, given):
-    before = blocking(ranged)
-    assert any('beyond the range' in each for each in before)
+    before, all_of = blocking(ranged), standing(ranged)
+    assert any('Check not made' in each for each in before)
+    assert any('beyond the range' in each for each in all_of)
     for _twice in range(2):
         views = again(ranged, 'helper', **given)
-        assert before <= blocking(ranged)
+        assert before <= blocking(ranged) and all_of <= standing(ranged)
     step = ranged['Record'].steps[-1]
     assert step['params']['full_scale'] == 2.0
     assert step['chosen']['full_scale'] == {'by': 'person'}
@@ -623,11 +645,12 @@ def test_no_agents_re_run_clears_what_a_persons_screen_found(ranged, given):
 
 
 def test_a_persons_re_run_keeps_the_range_until_a_person_changes_it(ranged):
-    before = blocking(ranged)
+    before = standing(ranged)
+    assert any('beyond the range' in each for each in before)
     again(ranged)
-    assert blocking(ranged) == before
+    assert standing(ranged) == before
     again(ranged, full_scale=1e6)
-    assert not any('beyond the range' in each for each in blocking(ranged))
+    assert not any('beyond the range' in each for each in standing(ranged))
     assert ranged['Record'].steps[-1]['params']['full_scale'] == 1e6
 
 
@@ -635,11 +658,12 @@ def test_a_persons_re_run_keeps_the_range_until_a_person_changes_it(ranged):
 def test_a_re_run_keeps_what_a_person_decided_and_accepted(ranged, agent):
     scr.act(ranged, 'offset', 'remove_mean')
     scr.act(ranged, 'spike', 'mask')
-    accepted = next(each for each in blocking(ranged) if 'beyond the range' in each)
-    scr.run(ranged, 'project.accept_derivation_finding', finding=accepted, by='A. Person')
-    before, copy = blocking(ranged), content_hash(ranged['Flight Screened'])
+    for said in ('Check not made', 'beyond the range'):
+        accepted = next(each for each in standing(ranged) if said in each)
+        scr.run(ranged, 'project.accept_derivation_finding', finding=accepted, by='A. Person')
+    before, copy = standing(ranged), content_hash(ranged['Flight Screened'])
     again(ranged, agent)
-    assert blocking(ranged) == before
+    assert standing(ranged) == before
     assert content_hash(ranged['Flight Screened']) == copy
     done = ranged['Record'].steps[-2:]
     assert [each['params']['action'] for each in done] == ['remove_mean', 'mask']
@@ -743,9 +767,9 @@ def test_no_route_of_an_agent_clears_a_blocking_finding():
     """Each project that holds findings which block: a hand step like each of its steps, and each
     of its operations run again by an agent with nothing filled in but what it reads."""
     def reduced():
-        p = scr.life({'Flight': scr.flawed()})
+        p = scr.life({'Flight': unread()})
         scr.run(p, scr.SCREEN, derivation='Record', full_scale=2.0)
-        scr.run(p, scr.REDUCE, derivation='Record', spectrum='density')
+        scr.run(p, scr.REDUCE, derivation='Record', spectrum='density', frame_s=0.5)
         return p
 
     def unscreened():
@@ -1036,6 +1060,8 @@ def test_a_recipe_of_a_project_is_not_judged_without_one():
 # ---- the worked sequences, played by a client with no model behind it --------------------------
 
 SKILL = Path(__file__).resolve().parents[2] / 'skills' / 'hertzforge-specify'
+#: the headings of the worked sequences
+WORKED = ('Random', 'Shock', 'Swept Sine', 'Component, One Axis', 'Several Shakers')
 
 
 def sequences():
@@ -1064,6 +1090,14 @@ def sources(heading):
         p.add('Report', sine.document())
         p.add('Model', sine.document(0.5))
         return p, 'sine'
+    if heading == 'Component, One Axis':
+        from .specify_states import state
+        from .test_specify_derive_component import record
+
+        p.add('Fixture', state('table')[0]['Fixture'])
+        p.add('Flight 1', record(5))
+        p.add('Flight 2', record(6))
+        return p, 'component'
     for k in (1, 2):
         p.add(f'Run {k}', mimo.psd_of(mimo.F, mimo.density(3, k), mimo.THREE))
     return p, 'shakers'
@@ -1071,7 +1105,7 @@ def sources(heading):
 
 @pytest.mark.skipif(needs_openssl[0].args[0] or needs_openssl[1].args[0],
                     reason='needs openssl and a seat setting')
-@pytest.mark.parametrize('heading', ['Random', 'Shock', 'Swept Sine', 'Several Shakers'])
+@pytest.mark.parametrize('heading', WORKED)
 def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_root,  # noqa: F811
                                                      heading):
     """Every call of the skill's sequence as it is written there, through the MCP tools over an
@@ -1080,7 +1114,9 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
     from hertzforge.mcp.server import build
     from hertzforge.service.server import Service
 
-    assert set(sequences()) == {'Random', 'Shock', 'Swept Sine', 'Several Shakers'}
+    assert set(sequences()) == set(WORKED)
+    # the derivation it ends in: one an operation started, of a component's event, is named by it
+    derivation = sequences()[heading][-2]['arguments']['derivation']
     project, name = sources(heading)
     project.save(data_root / f'{name}.hforge')
     measured = hashes(project)
@@ -1102,7 +1138,7 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
                         ('project.issue_derivation', {'by': 'A. Person', 'approve_agent': True}),
                         ('project.accept_derivation_finding', {'finding': 'x', 'by': 'A. Person'})):
                     answer = await session.call_tool('op_run', {
-                        'op': op, 'params': {'derivation': 'Record', **params}})
+                        'op': op, 'params': {'derivation': derivation, **params}})
                     assert answer.is_error
                     assert json.loads(answer.content[0].text)['code'] == 'refused'
         finally:
@@ -1117,12 +1153,12 @@ def test_a_worked_sequence_ends_waiting_for_a_person(seat, certificates, data_ro
     assert status['to_approve'] and {each['agent'] for each in status['to_approve']} == {'preparer'}
     kept = Project.open(data_root / f'{name} derived.hforge')
     assert {key: content_hash(kept[key]) for key in measured} == measured
-    record = kept['Record']
+    record = kept[derivation]
     assert not record.frozen and record.unapproved()
     # a person opens the file, approves what the agent chose and issues it
-    rnd.run(kept, 'project.issue_derivation', with_open=True, derivation='Record', by='A. Person',
+    rnd.run(kept, 'project.issue_derivation', with_open=True, derivation=derivation, by='A. Person',
             approve_agent=True)
-    assert kept['Record'].frozen and not kept['Record'].unapproved()
+    assert kept[derivation].frozen and not kept[derivation].unapproved()
 
 
 def test_what_a_source_became_follows_a_rename_of_an_issued_record():

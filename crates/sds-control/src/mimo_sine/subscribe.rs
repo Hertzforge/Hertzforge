@@ -13,8 +13,8 @@ use serde_json::{json, Map, Value};
 /// The quantities, in the order the result lists them.
 pub const QUANTITIES: [&str; 10] = [
     "control",
+    "control_error",
     "phase",
-    "error",
     "limit",
     "drive",
     "drive_phase",
@@ -37,7 +37,7 @@ pub const MAX_POINTS: usize = 8192;
 pub enum Quantity {
     Control,
     Phase,
-    Error,
+    ControlError,
     Limit,
     Drive,
     DrivePhase,
@@ -52,7 +52,8 @@ impl Quantity {
         Some(match name {
             "control" => Quantity::Control,
             "phase" => Quantity::Phase,
-            "error" => Quantity::Error,
+            // `error`, its name before, is what a saved screen may ask for
+            "control_error" | "error" => Quantity::ControlError,
             "limit" => Quantity::Limit,
             "drive" => Quantity::Drive,
             "drive_phase" => Quantity::DrivePhase,
@@ -68,7 +69,7 @@ impl Quantity {
         match self {
             Quantity::Control => "control",
             Quantity::Phase => "phase",
-            Quantity::Error => "error",
+            Quantity::ControlError => "control_error",
             Quantity::Limit => "limit",
             Quantity::Drive => "drive",
             Quantity::DrivePhase => "drive_phase",
@@ -84,6 +85,7 @@ impl Quantity {
         matches!(
             self,
             Quantity::Control
+                | Quantity::ControlError
                 | Quantity::Phase
                 | Quantity::Limit
                 | Quantity::Time
@@ -487,7 +489,7 @@ pub fn data_json(v: &MsView, sub: &Subscription, arrays: &mut Arrays) -> Value {
         .map(|p| {
             let ch = p.channels.clone().unwrap_or(Channels::All);
             let resolved: Vec<u32> = match p.quantity {
-                Quantity::Control | Quantity::Phase => v
+                Quantity::Control | Quantity::ControlError | Quantity::Phase => v
                     .controls
                     .iter()
                     .map(|c| c.channel)
@@ -532,8 +534,8 @@ pub fn data_json(v: &MsView, sub: &Subscription, arrays: &mut Arrays) -> Value {
                         Quantity::Readings => vec!["Readings".into()],
                         _ => Vec::new(),
                     };
-                    let mut out = if q == Quantity::Error {
-                        vec![error_view(v, f, arrays)]
+                    let mut out = if q == Quantity::ControlError {
+                        vec![view::control_error_view(v, f, &resolved, arrays)]
                     } else {
                         view::pass_views_where(v, f, arrays, &|t| wanted.iter().any(|w| w == t))
                     };
@@ -597,63 +599,6 @@ fn time_views(v: &MsView, channels: &[u32], points: usize, arrays: &mut Arrays) 
             ))
         })
         .collect()
-}
-
-/// **Error**: every control's error, dB, its notch depth while one is taken,
-/// and the alarm and abort band lines (once when every control shares them).
-fn error_view(v: &MsView, f: &Figures, arrays: &mut Arrays) -> Value {
-    let (x, link) = if f.against_time {
-        (Axis::new("Time", Some("s"), Scale::Linear), "time")
-    } else {
-        (Axis::new("Frequency", Some("Hz"), Scale::Log), "frequency")
-    };
-    let mut series = Vec::new();
-    let shared = view::bands_shared(v, f);
-    for (k, (c, pts)) in v.controls.iter().zip(&f.control).enumerate() {
-        let (xs, ys): (Vec<f64>, Vec<f64>) =
-            f.x.iter()
-                .zip(pts.iter().map(|p| p[4]))
-                .filter(|(_, y)| y.is_finite())
-                .map(|(x, y)| (*x, y))
-                .unzip();
-        series.push(Series::new(
-            &format!("Control {}", c.channel),
-            Role::Measured,
-            xs,
-            ys,
-        ));
-        let (xs, ys): (Vec<f64>, Vec<f64>) =
-            f.x.iter()
-                .zip(pts.iter().map(|p| p[5]))
-                .filter(|(_, y)| y.is_finite() && *y > 0.0)
-                .map(|(x, y)| (*x, y))
-                .unzip();
-        if !xs.is_empty() {
-            series.push(Series::new(
-                &format!("Notch depth {}", c.channel),
-                Role::Limit,
-                xs,
-                ys,
-            ));
-        }
-        if !shared {
-            series.extend(view::error_bands(v, f, k, &format!(" {}", c.channel)));
-        }
-    }
-    if shared && !v.controls.is_empty() {
-        // Over every point any control's error is drawn at.
-        series.extend(view::error_bands_where(v, f, 0, "", &|k| {
-            f.control.iter().any(|c| c[k][4].is_finite())
-        }));
-    }
-    views::spectrum(
-        arrays,
-        "Error",
-        &x,
-        &Axis::new("Error", Some("dB"), Scale::Linear),
-        series,
-        Some(link),
-    )
 }
 
 #[cfg(test)]

@@ -392,6 +392,8 @@ pub(crate) struct ClosedLoop {
     pub plant: Option<GridPlant>,
     /// The identification as measured (its FRF unscaled), for the review view.
     pub sysid: Option<SysIdResult>,
+    /// What every input gave during it.
+    pub inputs: Vec<super::review::InputAnswer>,
     pub summary: Option<IdentificationSummary>,
     pub run: Option<LawRun>,
     /// The divergence tracker: the level it counts at, the last error there,
@@ -409,6 +411,7 @@ impl ClosedLoop {
             grid,
             plant: None,
             sysid: None,
+            inputs: Vec::new(),
             summary: None,
             run: None,
             div_level_db: f64::NAN,

@@ -149,6 +149,14 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_environment_event': 'Remove Event', 'add_environment_source': 'Add Source',
     'answer_changed_source': 'Changed Source',
     'remove_environment_source': 'Remove Source', 'set_source_origin': 'Set Origin',
+    # what a specification is for, and the channels read (`ops_specify_component`)
+    'declare_component': 'Declare Component', 'state_stood': 'What Stood',
+    'declare_region': 'Declare Region',
+    # how the component is reached from the gauges (`ops_specify_map`)
+    'make_component_map': 'Make Map', 'map_to_component': 'To Component', 'map_tones': 'Map Tones',
+    'add_expansion_allowance': 'Allowance', 'derive_single_axis': 'Single-Axis Specifications', 'take_axis': 'Take Axis',
+    'derive_for_component': 'For Component', 'check_component_map': 'Check Map', 'compare_component_routes': 'Compare Routes',
+    'compare_component_test': 'Compare Test', 'correct_mass_loading': 'Mass Loading',
     'compare_revisions': 'Compare Revisions',
     'plan_specifications': 'Issues',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
@@ -156,6 +164,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
     'bring_up_to_date': 'Bring Up-to-Date', 'remove_derivation_step': 'Remove Step',
     'undo_last_step': 'Undo Step', 'withdraw_acceptance': 'Withdraw',
+    'sheet_assumptions': 'Assumptions', 'add_assumption': 'Add Assumption', 'take_back_assumption': 'Take Back',
     'same_channels': 'Same Channels', 'import_files': 'Import Files',
     'set_test_duration': 'Test Duration', 'set_number_of_shocks': 'Set Shocks',
     # check and issue (service.ops_specify_issue)
@@ -190,6 +199,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'notch_sine': 'Notch Sine', 'sweep_sine': 'Set Sweep',
     # specify, several shakers (ops_specify_mimo)
     'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
+    'response_limits': 'Response Limits',
     'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
     'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Gauges',
     'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',

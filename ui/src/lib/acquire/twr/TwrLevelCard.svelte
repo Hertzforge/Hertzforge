@@ -11,6 +11,7 @@
 	import { db } from '../words';
 	import type { TwrNow } from './twrStore.svelte';
 	import { errorAgainstGate, iterationWords, lastPlayWords, levelWords, playbackWords, playProgress, playWords, twrLevelStatus, twrTripFacts, TWR_TRIP_WORDS } from './twrWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		/** The state with the latest frame laid over it. */
@@ -21,7 +22,7 @@
 	}
 	let { status, gatePct, compact = false }: Props = $props();
 
-	const st = $derived(twrLevelStatus(status, status?.identification?.excitation ?? 'random'));
+	const st = $derived(withArming(twrLevelStatus(status, status?.identification?.excitation ?? 'random'), status?.state));
 	const running = $derived(status?.state === 'running' || status?.state === 'stopping');
 	const inFlight = $derived(playWords(status));
 	const progress = $derived(playProgress(status?.play));

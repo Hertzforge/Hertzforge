@@ -134,7 +134,9 @@ fn a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero() {
         "the pin did not end on the taper"
     );
     assert_eq!(probe.pin_v(), 0.0);
+    backend.close().unwrap();
     assert!(!probe.output_running());
+    assert_eq!(probe.pin_v(), 0.0);
     let offset = backend.output_to_input_offset_frames();
     assert!(offset.is_some(), "the offset was not measured");
     println!(

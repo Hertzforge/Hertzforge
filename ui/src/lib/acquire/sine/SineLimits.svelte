@@ -11,6 +11,7 @@
 	import Findings from '../Findings.svelte';
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
+	import Section from '$lib/shell/pane/Section.svelte';
 	import SineProfileTable from './SineProfileTable.svelte';
 	import type { SineStore } from './sineStore.svelte';
 
@@ -104,14 +105,14 @@
 			<Findings items={errs('limits.channels').map((message) => ({ level: 'error' as const, message }))} />
 			{#if lim.channels.length}
 				<div class="aq-group sep">
-					<h3>Notch <button class="btn ghost sm" aria-expanded={notchOpen} onclick={() => (notchOpen = !notchOpen)} data-testid="sine-notch-open">{notchOpen ? 'Hide' : 'Show'}</button></h3>
-					{#if notchOpen}
+					<h3>Notch</h3>
+					<Section summary="Notch Settings" bind:open={notchOpen} testid="sine-notch-open">
 						<div class="aq-fields">
 							<NumberField id="nl-nf" label="Drive under which a gain is not estimated, share of full" step={0.005} min={0} max={1} bind:value={lim.notch.drive_floor} errors={errs('limits.notch.drive_floor')} disabled={locked} help="Usual: 0.01." />
 							<NumberField id="nl-ns" label="Ticks the estimate is smoothed over" integer step={1} min={1} bind:value={lim.notch.smoothing_ticks} errors={errs('limits.notch.smoothing_ticks')} disabled={locked} help="Usual: 3." />
 							<NumberField id="nl-nr" label="Comes back at most" unit="dB/s" step={5} min={0} bind:value={lim.notch.release_ramp_db_per_s} errors={errs('limits.notch.release_ramp_db_per_s')} disabled={locked} help="How fast the drive may return once the notch releases. Usual: 20 dB/s." />
 						</div>
-					{/if}
+					</Section>
 				</div>
 			{/if}
 		</section>
@@ -155,7 +156,7 @@
 			{#if f.enabled}
 				<div class="aq-group">
 					<h3>Shaker Record</h3>
-					<textarea class="field mono rec" rows="6" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="sine-shaker"></textarea>
+					<textarea class="field mono rec" rows="8" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="sine-shaker"></textarea>
 					<label class="btn sm ghost file">Load From File<input type="file" accept=".json,application/json" disabled={locked} onchange={loadShaker} /></label>
 					<Findings items={errs('feasibility.shaker').map((message) => ({ level: 'error' as const, message }))} />
 				</div>
@@ -251,7 +252,7 @@
 		margin-top: var(--sp-2);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

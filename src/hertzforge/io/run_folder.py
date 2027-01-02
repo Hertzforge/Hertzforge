@@ -40,8 +40,10 @@ Members a reader does not know are ignored and kept.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -67,6 +69,10 @@ STREAM_KINDS = ('inputs', 'drives', 'recording')
 
 #: the bytes of one sample in a stream
 SAMPLE_BYTES = 4
+
+#: a file of a run that ended is read whole into `state` up to this size, and told by its size
+#: past it
+SMALL_BYTES = 2**20
 
 
 class RunFolderError(ValueError):
@@ -238,6 +244,96 @@ def folder_of(path: str | os.PathLike) -> str | None:
     except (OSError, ValueError, AttributeError):
         return None
     return folder if str(schema).startswith(SCHEMA_NAME + '/') else None
+
+
+def said_folder(path: str | os.PathLike) -> str | None:
+    """The run folder a file of a run says it is in, by its name alone, whether or not it is
+    there: `path` is a `run.json`, or the project file a run is converted to beside it. None for
+    any other file."""
+    folder, name = os.path.split(os.path.abspath(os.fspath(path)))
+    return folder if name == MANIFEST or _number_of(name, folder) else None
+
+
+def _number_of(name: str, folder: str) -> int:
+    """Which of a run's converted project files a file in its folder is, by its name: 1 for
+    `<run name>.hforge`, 2 for `<run name> (2).hforge`; 0 for any other file."""
+    if name == os.path.basename(folder) + '.hforge':
+        return 1
+    held = re.fullmatch(re.escape(os.path.basename(folder)) + r' \((\d+)\)\.hforge', name)
+    return int(held[1]) if held and int(held[1]) > 1 else 0
+
+
+def project_files(folder: str) -> list[str]:
+    """The project files a run was converted to, the newest first. One is never written over: a
+    person may have saved it since, and other projects may hold its histories by reference."""
+    held = {_number_of(name, folder): name for name in os.listdir(folder)}
+    return [os.path.join(folder, held[n]) for n in sorted(held, reverse=True) if n]
+
+
+def _own_files(folder: str) -> Iterator[tuple[str, str]]:
+    """(name in the folder, path) of each file the run itself writes, its log apart: what the
+    system or a person leaves in a run folder is no part of the run."""
+    kinds = {'streams': ('.json', '.f32'), 'results': ('.json', '.jsonl', '.bin'),
+             'instruments': ('.jsonl',), 'law': None}
+    for name in (MANIFEST, 'table.json', 'setup.json', 'end.json'):
+        if os.path.isfile(os.path.join(folder, name)):
+            yield name, os.path.join(folder, name)
+    for part, suffixes in kinds.items():
+        for where, inside, files in os.walk(os.path.join(folder, part)):
+            inside.sort()
+            for name in sorted(files):
+                if not name.startswith('.') and (
+                        suffixes is None or name.endswith(suffixes)):
+                    path = os.path.join(where, name)
+                    yield os.path.relpath(path, folder).replace(os.sep, '/'), path
+
+
+def state(folder: str) -> str:
+    """A digest of what a run has written, its log apart, which is given notes long after: another
+    whenever the run has more, and the same in a copy of the folder. A stream only grows, so its
+    size says what it holds; the files of a run that ended are closed, and its manifest, which is
+    written last, is among them."""
+    ended = bool(manifest_of(folder).get('complete'))
+    hasher = hashlib.sha256()
+    for name, path in _own_files(folder):
+        size = os.path.getsize(path)
+        hasher.update(f'{name}\0{size}\0'.encode())
+        if not name.endswith('.f32') and (size <= SMALL_BYTES or not ended):
+            with open(path, 'rb') as file:
+                while piece := file.read(SMALL_BYTES):
+                    hasher.update(piece)
+    return hasher.hexdigest()
+
+
+def last_written(folder: str) -> float:
+    """When the run itself last wrote anything but its log: its manifest, which a run that ended
+    writes last, and for one that did not end, any file of its own."""
+    if manifest_of(folder).get('complete'):
+        return os.path.getmtime(os.path.join(folder, MANIFEST))
+    return max(os.path.getmtime(path) for _name, path in _own_files(folder))
+
+
+def recorded_in(path: str | os.PathLike) -> str | None:
+    """`said_folder`, where that run folder is there."""
+    folder = said_folder(path)
+    return None if folder is None else folder_of(folder)
+
+
+def manifest_of(folder: str) -> dict[str, Any]:
+    """What a run folder's `run.json` says, and nothing else read. Raises
+    `RunFolderError` for one that is not a manifest this reader reads."""
+    with reading(folder, 'a run folder', RunFolderError):
+        held = _json(os.path.join(folder, MANIFEST), 'the manifest (run.json)')
+        if not isinstance(held, dict):
+            raise RunFolderError(f'{folder}: run.json is not a JSON object')
+        _schema_number(held, folder)
+        return held
+
+
+def log_of(folder: str) -> list[dict[str, Any]]:
+    """The entries of a run folder's log as it is now, in order."""
+    with reading(folder, 'a run folder', RunFolderError):
+        return _log(os.path.join(folder, 'log.jsonl'), [])
 
 
 def _json(path: str, what: str) -> Any:
@@ -476,10 +572,7 @@ def read(path: str | os.PathLike) -> RunFolder:
 
 
 def _read(folder: str) -> RunFolder:
-    manifest = _json(os.path.join(folder, MANIFEST), 'the manifest (run.json)')
-    if not isinstance(manifest, dict):
-        raise RunFolderError(f'{folder}: run.json is not a JSON object')
-    _schema_number(manifest, folder)
+    manifest = manifest_of(folder)
     source = manifest.get('source')
     if source not in SOURCES:
         said = 'has no source label' if source in (None, '') else f'has the source {source!r}'

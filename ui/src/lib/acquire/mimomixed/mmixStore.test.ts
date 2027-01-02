@@ -286,6 +286,7 @@ describe('the MIMO Mixed Mode store', () => {
 
 	it('switches the mode, and moves the level by hand only in manual and only to a rung', async () => {
 		const { mm } = await screen();
+		mm.setup.schedule.levels = [-12, -6, 0].map((db) => ({ db, dwell_s: 10 }));
 		await applied(mm);
 		expect(mm.actions.mode.enabled).toBe(true);
 		expect(await mm.setMode('manual')).toBe(true);

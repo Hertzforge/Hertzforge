@@ -46,6 +46,9 @@ pub struct Station {
     /// The backend kind.
     pub backend: String,
     pub devices: Vec<Device>,
+    /// The sample rate the points were measured at, Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_hz: Option<f64>,
     /// Driver or firmware versions the backend reported, as text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub driver: String,
@@ -213,6 +216,13 @@ pub struct ChannelCorrection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coupling: Option<Coupling>,
     pub correction: Correction,
+    /// The sample rate it was measured at, Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_hz: Option<f64>,
+    /// How the channel's gain changes with the sample rate, per Hz, where the
+    /// device's specification states it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_per_hz: Option<f64>,
     /// The correction in force before this one, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<Correction>,
@@ -322,6 +332,7 @@ impl Record {
         for c in &self.corrections {
             c.correction
                 .check()
+                .and_then(|()| check_rate(c.rate_hz, c.gain_per_hz))
                 .map_err(|e| format!("calibration record {id:?}, {}: {e}", c.channel.channel))?;
             if !self
                 .station
@@ -380,6 +391,20 @@ impl Record {
         self.references
             .iter()
             .find_map(|r| r.traceability_gap(self.date))
+    }
+}
+
+/// A gain that changes with the rate is no use without the rate it was measured at.
+fn check_rate(rate_hz: Option<f64>, gain_per_hz: Option<f64>) -> Result<(), String> {
+    if rate_hz.is_some_and(|r| !(r.is_finite() && r > 0.0)) {
+        return Err("the sample rate is not a number above zero".into());
+    }
+    match gain_per_hz {
+        Some(k) if !k.is_finite() => Err("the gain's change with rate is not a number".into()),
+        Some(_) if rate_hz.is_none() => {
+            Err("the gain's change with rate is given without the sample rate".into())
+        }
+        _ => Ok(()),
     }
 }
 

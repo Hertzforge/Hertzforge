@@ -1,0 +1,18 @@
+{
+ "type": "response",
+ "id": 22,
+ "error": {
+  "code": "refused",
+  "reason": "above_spec_unconfirmed",
+  "message": "This run goes to 8.56 g RMS, 3 dB above the test spec of 6.06 g RMS. Confirm it to arm.",
+  "detail": {
+   "above_spec": {
+    "db": 3,
+    "spec_grms_g": 6.06,
+    "grms_g": 8.56,
+    "message": "This run goes to 8.56 g RMS, 3 dB above the test spec of 6.06 g RMS.",
+    "question": "Did you mean -3 dB?"
+   }
+  }
+ }
+}

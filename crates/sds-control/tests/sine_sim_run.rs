@@ -11,6 +11,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
+use support::schema::Schema;
 use support::{assert_sent_by, log_texts, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
@@ -674,9 +675,10 @@ async fn a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort() {
         json!({"kind": "dwell", "freq_hz": 200, "end": {"seconds": 30}}),
         json!({"mode": "auto", "levels_db": [0], "full_level": {"seconds": 30}}),
     );
-    // Far under what 0.2 g needs on the simulator; the burst kept under it too.
+    // Far under what 0.2 g needs on the simulator, and what a -20 dB identification does; -40 dB
+    // is within it.
     cfg["limits"] = json!({"drive_vpk_ceiling": 0.01, "drive_vpk_abort": 0.02});
-    cfg["identification"]["level_db"] = json!(-20);
+    cfg["identification"]["level_db"] = json!(-40);
     c.ok("sine.configure", json!({"config": cfg})).await;
     c.ok("sine.start", json!({})).await;
     let end = finished(&mut c).await;
@@ -699,4 +701,408 @@ async fn a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort() {
         "{}",
         log["entries"]
     );
+}
+
+/// A dwell's spectrogram reads the tone where and as large as the loop holds it, and a time plot
+/// covers the seconds asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dwell_reads_its_level_in_the_spectrogram_and_over_a_chosen_window() {
+    let addr = serve(service(8.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    c.ok(
+        "sine.subscribe",
+        json!({"rate_hz": 5, "plots": [
+            {"id": "g", "quantity": "spectrogram", "channels": "control", "window_s": 20},
+            {"id": "t", "quantity": "time", "channels": "control", "window_s": 0.5}]}),
+    )
+    .await;
+    let cfg = config(
+        json!({"kind": "dwell", "freq_hz": 160, "end": {"seconds": 12}}),
+        json!({"levels_db": [0], "full_level": {"seconds": 12}}),
+    );
+    c.ok("sine.configure", json!({ "config": cfg })).await;
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    let data = c.of_topic("sine.data");
+    let e = data
+        .iter()
+        .rev()
+        .find(|e| e.data()["phase"] == "full_level")
+        .expect("a frame at full level");
+    let g = support::Gram::of(e, "g");
+    let (level, lo, hi) = g.peak(g.times.len() - 1);
+    assert!((lo..=hi).contains(&160.0), "the tone is at {lo} to {hi} Hz");
+    assert!(level > 0.16 && level < 0.21, "{level} g of the 0.2 g held");
+    let (t, _) = support::first_series(e, "t");
+    let long = t.last().unwrap() - t[0];
+    assert!((0.48..=0.5).contains(&long), "{long} s of time");
+}
+
+/// The identification's own samples fill the time history and the spectrogram while it plays,
+/// beside its gain and coherence, and stay there while the run waits for review.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identification_shows_its_samples_while_it_plays() {
+    let addr = serve(service(8.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    c.ok(
+        "sine.subscribe",
+        json!({"rate_hz": 10, "plots": [
+            {"id": "i", "quantity": "identification"},
+            {"id": "t", "quantity": "time", "channels": "control", "window_s": 2},
+            {"id": "n", "quantity": "time", "channels": "control"},
+            {"id": "g", "quantity": "spectrogram", "channels": "control", "window_s": 10}]}),
+    )
+    .await;
+    let mut cfg = sim1();
+    cfg["identification"]["review"] = json!(true);
+    c.ok("sine.configure", json!({ "config": cfg })).await;
+    c.ok("sine.start", json!({})).await;
+    c.wait_for("a frame in review", LONG, |e| {
+        e.topic() == "sine.data" && e.data()["phase"] == "awaiting_review"
+    })
+    .await;
+    c.ok("sine.stop", json!({})).await;
+    finished(&mut c).await;
+    let data = c.of_topic("sine.data");
+    let during = data
+        .iter()
+        .rev()
+        .find(|e| e.data()["phase"] == "sysid")
+        .expect("a frame while it identified");
+    let after = data
+        .iter()
+        .rev()
+        .find(|e| e.data()["phase"] == "awaiting_review")
+        .expect("a frame in review");
+    for e in [during, after] {
+        for id in ["t", "n"] {
+            let (t, y) = support::first_series(e, id);
+            assert!(t.len() > 10, "{id}: {} points", t.len());
+            assert!(y.iter().any(|v| *v != 0.0), "{id} is flat");
+        }
+        assert!(support::Gram::of(e, "g").times.len() > 1);
+    }
+    let (_, gain) = support::first_series(after, "i");
+    assert!(!gain.is_empty());
+}
+
+/// What the identification predicts is there to read at the review hold: every input once, the
+/// control marked, the drive beside its limit, and whether each limit will be active. The run's
+/// log keeps it whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_review_hold_says_what_the_identification_predicts() {
+    let addr = serve(service(8.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [row(1, "control", "Control"),
+                                             row(2, "drive", "Shaker"),
+                                             row(3, "monitor", "Tip")]}),
+    )
+    .await;
+    let mut cfg = sim1();
+    cfg["identification"]["review"] = json!(true);
+    cfg["limits"]["channels"] = json!([{"channel": 3, "profile": {"rows": [
+        {"freq_hz": 20, "quantity": "accel_g", "value": 50},
+        {"freq_hz": 2000, "quantity": "accel_g", "value": 50}]}}]);
+    c.ok("sine.configure", json!({ "config": cfg })).await;
+    c.ok("sine.start", json!({})).await;
+    let held = phase(&mut c, "awaiting_review").await;
+    let review = &held["review"];
+    let rows = review["rows"].as_array().expect("the review's rows");
+    assert_eq!(rows.len(), 2, "{review}");
+    assert_eq!(rows[0]["channel"], 1);
+    assert_eq!(rows[0]["mark"], "ok", "{review}");
+    // The control answers at the level it is asked for.
+    let peak = rows[0]["peak"].as_f64().unwrap();
+    assert!((peak - 0.2).abs() < 0.01, "{peak}");
+    assert!(rows[0]["snr_db"].as_f64().unwrap() > 10.0, "{review}");
+    let said = rows[1]["flags"].to_string();
+    assert!(
+        said.contains("Limit will") || said.contains("Its limit cannot protect"),
+        "{said}"
+    );
+    let drive = &review["drive"];
+    assert!(drive["peak_v"].as_f64().unwrap() > 0.0, "{drive}");
+    assert_eq!(drive["ceiling_v"], 5.0);
+    c.ok("sine.stop", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(&end["review"], review, "it stays to the run's end");
+}
+
+/// A level over 0 dB and a spec scaled up are allowed, named with what they come to, and asked for
+/// once a run: neither arm nor start goes on before, and the drive's own protections are unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_filter_too_narrow_for_the_sweep_sets_itself_and_says_to_what() {
+    let schema = Schema::load();
+    let addr = serve(service(20.0, Duration::from_secs(5))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config(
+        json!({"kind": "sweep", "band_hz": [100, 400], "start_hz": 100, "direction": "up",
+               "rate": {"law": "log", "oct_per_min": 60}}),
+        json!({"mode": "auto", "levels_db": [0], "holds": [{"sweeps": 1}]}),
+    );
+    cfg["control"]["tracking"] = json!({"kind": "fixed", "hz": 0.05});
+    let r = c.ok("sine.configure", json!({"config": cfg.clone()})).await;
+    schema.assert_valid(&r, Some("sineConfigureResult"));
+    assert!(
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w["reason"] != "tracking_lag"),
+        "{r}"
+    );
+    let t = &r["derived"]["tracking"];
+    assert_eq!(t["verdict"], "set", "{r}");
+    let set = t["set_to"]["hz"].as_f64().unwrap();
+    assert!(set > 0.05, "{t}");
+    assert!(
+        t["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("sets itself to {set} Hz to follow this sweep")),
+        "{t}"
+    );
+    assert_eq!(
+        c.ok("sine.config", json!({})).await["config"],
+        cfg,
+        "the setup keeps its own"
+    );
+
+    c.ok("sine.arm", json!({})).await;
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    schema.assert_valid(&end, Some("sineState"));
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let used = end["tracking_set"]["hz"].as_f64().unwrap();
+    assert!(used > 0.05, "set on the lag the station measured: {end}");
+    let said = c
+        .ok("sine.log", json!({}))
+        .await
+        .to_string()
+        .contains(&format!("the tracking filter set itself to {used} Hz"));
+    assert!(said, "the log says what it was set to");
+
+    // One wide enough already is left alone.
+    cfg["control"]["tracking"] = json!({"kind": "fixed", "hz": 40});
+    let r = c.ok("sine.configure", json!({"config": cfg})).await;
+    assert_eq!(r["derived"]["tracking"]["verdict"], "ok", "{r}");
+    assert!(r["derived"]["tracking"].get("set_to").is_none(), "{r}");
+    assert!(r["state"].get("tracking_set").is_none(), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_above_the_test_spec_is_confirmed_once_and_runs_the_scaled_profile() {
+    let schema = Schema::load();
+    let addr = serve(service(20.0, Duration::from_secs(5))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let at = |top: f64, scale: Value| {
+        let mut v = config(
+            json!({"kind": "dwell", "freq_hz": 200}),
+            json!({"mode": "auto", "levels_db": [-6, top], "holds": [{"seconds": 2}, {"seconds": 4}]}),
+        );
+        v["profile"]["scale"] = scale;
+        v
+    };
+    let reasons = |r: &Value| -> Vec<String> {
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["reason"].as_str())
+            .filter(|w| w.ends_with("_above_spec"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let r = c
+        .ok("sine.configure", json!({"config": at(0.0, Value::Null)}))
+        .await;
+    assert!(
+        r["derived"].get("above_spec").is_none() && reasons(&r).is_empty(),
+        "{r}"
+    );
+    assert!(r["state"].get("spec_scale_db").is_none(), "{r}");
+
+    // A minus sign left out.
+    let r = c
+        .ok("sine.configure", json!({"config": at(3.0, Value::Null)}))
+        .await;
+    schema.assert_valid(&r, Some("sineConfigureResult"));
+    assert_eq!(reasons(&r), ["level_above_spec"], "{r}");
+    let above = r["derived"]["above_spec"].clone();
+    assert_eq!(
+        (&above["db"], &above["spec_peak_g"]),
+        (&json!(3), &json!(0.2))
+    );
+    assert_eq!(above["peak_g"], 0.283);
+    assert_eq!(above["question"], "Did you mean -3 dB?");
+
+    // A spec scaled up: the run's profile is twice what was sent, and the sent one is kept.
+    let sent = at(0.0, json!({"by": "peak_g", "value": 2}));
+    let r = c
+        .ok("sine.configure", json!({"config": sent.clone()}))
+        .await;
+    schema.assert_valid(&r, Some("sineConfigureResult"));
+    assert_eq!(reasons(&r), ["scale_above_spec"], "{r}");
+    let d = &r["derived"];
+    assert_eq!(d["profile"]["peak_accel_g"], 0.4, "{r}");
+    assert_eq!(d["scale"]["rows"][0]["spec_value"], 0.2, "{r}");
+    assert_eq!(d["scale"]["rows"][0]["value"], 0.4, "{r}");
+    assert_eq!(
+        d["above_spec"]["message"],
+        "This run goes to 0.4 g peak, 6.02 dB above the test spec of 0.2 g peak."
+    );
+    assert!(d["above_spec"].get("question").is_none(), "{r}");
+    assert_eq!(r["state"]["spec_scale_db"], 6.021, "{r}");
+    assert_eq!(c.ok("sine.config", json!({})).await["config"], sent);
+
+    for method in ["sine.arm", "sine.start"] {
+        let e = c.refused(method, json!({})).await;
+        assert_eq!(e["reason"], "above_spec_unconfirmed", "{method}: {e}");
+        assert_eq!(e["detail"]["above_spec"], d["above_spec"]);
+    }
+    let e = c
+        .refused("sine.arm", json!({"above_spec_confirmed": "yes"}))
+        .await;
+    assert_eq!(e["detail"]["param"], "above_spec_confirmed", "{e}");
+    let s = c
+        .ok("sine.arm", json!({"above_spec_confirmed": true}))
+        .await;
+    assert_eq!(s["state"], "armed", "{s}");
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let top = lives(&c)
+        .iter()
+        .filter_map(|f| f["target"].as_f64())
+        .fold(0.0, f64::max);
+    assert!((top - 0.4).abs() < 1e-3, "held to {top} g");
+    let log = c.ok("sine.log", json!({})).await;
+    let said = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            e["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("confirmed by "))
+        })
+        .count();
+    assert_eq!(said, 1, "{log}");
+
+    // A new run of the same setup asks again.
+    c.ok("sine.reset", json!({})).await;
+    let e = c.refused("sine.start", json!({})).await;
+    assert_eq!(e["reason"], "above_spec_unconfirmed", "{e}");
+}
+
+/// A limit channel that holds the drive down: the control plot shows the control under its
+/// profile, and the control error plot shows the limit channel at its limit in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_control_error_follows_an_active_limit() {
+    let schema = support::schema::Schema::load();
+    let addr = serve(service(10.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let t = c.ok("channels.get", json!({})).await;
+    let mut rows = t["channels"].as_array().unwrap().clone();
+    rows.push(row(3, "monitor", "Fixture"));
+    c.ok(
+        "channels.set",
+        json!({"revision": t["revision"], "channels": rows}),
+    )
+    .await;
+    c.ok(
+        "sine.subscribe",
+        json!({"rate_hz": 5, "plots": [{"id": "ctl", "quantity": "control"},
+                                       {"id": "err", "quantity": "control_error"}]}),
+    )
+    .await;
+    let mut cfg = config(
+        json!({"kind": "sweep", "band_hz": [100, 800], "rate": {"law": "log", "oct_per_min": 8},
+               "start_hz": 100, "direction": "up", "end": {"sweeps": 1}}),
+        json!({"levels_db": [0], "full_level": {"sweeps": 1}}),
+    );
+    cfg["limits"]["channels"] = json!([{"channel": 3, "profile": {
+        "rows": [{"freq_hz": 20, "quantity": "accel_g", "value": 2},
+                 {"freq_hz": 250, "quantity": "accel_g", "value": 2},
+                 {"freq_hz": 300, "quantity": "accel_g", "value": 0.1},
+                 {"freq_hz": 500, "quantity": "accel_g", "value": 0.1},
+                 {"freq_hz": 1600, "quantity": "accel_g", "value": 2},
+                 {"freq_hz": 2000, "quantity": "accel_g", "value": 2}]}}]);
+    c.ok("sine.configure", json!({ "config": cfg })).await;
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{}", end["end"]);
+    let data = c.of_topic("sine.data");
+    let e = data.last().unwrap();
+    schema.assert_valid(e.data(), Some("sineData"));
+    let dec = e.decoded.as_ref().unwrap();
+    let view = |i: usize| &e.data()["plots"][i]["views"][0];
+    let curve = |i: usize, name: &str| -> (Vec<f64>, Vec<f64>) {
+        let all = view(i)["series"].as_array().unwrap();
+        let s = all
+            .iter()
+            .find(|s| s["name"].as_str().unwrap().starts_with(name))
+            .unwrap_or_else(|| panic!("no {name} in {all:?}"));
+        let of = |k: &str| dec.array(&s[k]).unwrap().to_f64();
+        (of("x"), of("y"))
+    };
+    let (f, held) = curve(1, "Active limit: Channel 3, Fixture");
+    let (_, control) = curve(1, "Control");
+    let (f_psd, amplitude) = curve(0, "Control");
+    // clear of the limit's ends, where the sweep comes onto it and leaves it
+    let inside = |f: f64| (310.0..=490.0).contains(&f);
+    let on: Vec<f64> = (0..f.len())
+        .filter(|k| inside(f[*k]))
+        .map(|k| held[k])
+        .collect();
+    assert!(on.len() > 30, "{} points", on.len());
+    assert!(
+        on.iter().all(|e| e.abs() < 1.0),
+        "the limit channel at its limit: {on:?}"
+    );
+    for k in 0..f.len() {
+        assert!(
+            held[k].is_nan() || control[k].is_nan(),
+            "one curve a point, {} Hz",
+            f[k]
+        );
+        // the first points are the engage, before the control has settled
+        if (110.0..240.0).contains(&f[k]) {
+            assert!(control[k].abs() < 1.5, "{} Hz: {} dB", f[k], control[k]);
+        }
+        // the last frame may come before the sweep's end: a point not reached has no error
+        if f[k] > 700.0 {
+            assert!(held[k].is_nan(), "{} Hz is clear of the limit", f[k]);
+            assert!(
+                control[k].is_nan() || control[k].abs() < 1.5,
+                "{} Hz: {} dB",
+                f[k],
+                control[k]
+            );
+        }
+    }
+    for (f, a) in f_psd.iter().zip(&amplitude).filter(|(f, _)| inside(**f)) {
+        assert!(
+            *a < 0.15,
+            "the control plot shows it under: {a} g at {f} Hz"
+        );
+    }
+    let labels: Vec<&str> = view(1)["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["label"].as_str())
+        .collect();
+    assert_eq!(labels, ["Ch 3 Limit Active"]);
 }

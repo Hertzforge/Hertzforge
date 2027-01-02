@@ -17,6 +17,7 @@ import type { ServiceClient } from '$lib/protocol/client.svelte';
 import { SEAT_OFF, agentSeatOf } from '$lib/agent/seat';
 import { AgentSeatFeed } from '$lib/agent/feed.svelte';
 import type {
+	AboveSpec,
 	AgentSeatState,
 	ChannelRole,
 	ChannelRow,
@@ -49,9 +50,11 @@ import type {
 	StationClass
 } from '$lib/protocol/types';
 import { CONTROL_TOPICS as T, dt9837StationOf, lanxiStationOf, niStationOf } from '$lib/protocol/types';
-import type { Dt9837Device, LanxiDevice, PtpChoice, StationKind } from '$lib/protocol/types';
+import type { Dt9837Device, LanxiDevice, PtpChoice, StationArming, StationKind } from '$lib/protocol/types';
+import { setArming, setRates } from './stationNow.svelte';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { askAgainUnanswered } from './recheck.svelte';
+import { keepDefaultLevels } from './defaultLevels.svelte';
 import { byField, configKey, heldStatus, sameKey, tableMoved, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit, withoutLimits } from './table';
 import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
@@ -261,10 +264,12 @@ export class AcquireState {
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
 	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS }, ptp: PTP_DEFAULT });
 	scanning = $state(false);
-	/** A physical DT9837A or LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
+	/** A physical LAN-XI module waiting for the operator to confirm it is an experimental station, by id. */
 	experimentalAsk = $state<string | null>(null);
 	/** The devices the operator has confirmed as experimental in this window: asked once each. */
 	private experimentalConfirmed = new Set<string>();
+	/** The run goes above the test spec and waits for the operator to confirm it, as the service put it. */
+	aboveSpecAsk = $state.raw<AboveSpec | null>(null);
 
 	// ---- channel table ----------------------------------------------------------------------
 	server = $state.raw<ChannelTable | null>(null);
@@ -301,6 +306,8 @@ export class AcquireState {
 	/** Where each test's draft came from, by test: its notes are marked from it as they are sent. */
 	/** Asks how what a test's draft was seeded from stands now, before its setup is sent; set by the shell. */
 	standNow: ((module: SetupModule) => Promise<void>) | null = null;
+	/** Told once the control service has taken a test's setup, as it was sent, and the draft's key then; set by the shell, and never waited for. */
+	applied: ((module: SetupModule, config: object, key: string) => void) | null = null;
 	origins = $state.raw<Partial<Record<SetupModule, SetupOrigin>>>({});
 	/** The table a seed last sent, until the operator applies a table: it waits for the review whatever it equals. */
 	private seedTable = $state.raw<ChannelRow[] | null>(null);
@@ -408,6 +415,7 @@ export class AcquireState {
 		this.model = new StoredModel(this.modelHost());
 		control.on(T.session, (d) => this.onSession(d as unknown as SessionChanged));
 		control.on(T.station, (d) => this.onStations(d as unknown as StationList));
+		control.on(T.arming, (d) => setArming(d as unknown as StationArming));
 		control.on(T.channels, (d) => this.onTable(d as unknown as ChannelTable));
 		control.on(T.state, (d) => this.onState(d as unknown as RandomState));
 		control.on(T.live, (d) => this.onLive(d as unknown as RandomLiveHead));
@@ -593,6 +601,10 @@ export class AcquireState {
 	}
 
 	/** The sample rate the run asks for, for the size its streams take. */
+	get specScaleDb(): number {
+		return this.setup.scale.how === 'none' ? 0 : (this.derived?.scale?.db ?? 0);
+	}
+
 	get recordRateHz(): number {
 		return this.setup.acquisition.fs_hz;
 	}
@@ -752,6 +764,7 @@ export class AcquireState {
 			this.setSession(session);
 			// After a reconnect, the operator's unsent station choice and table edits are kept;
 			// a table that moved meanwhile is shown as a change, never merged.
+			setArming(null);
 			this.onStations(stations);
 			if (!this.server || !this.tableDirty) this.adoptTable(table);
 			else this.onTable(table);
@@ -915,6 +928,7 @@ export class AcquireState {
 	private onStations(list: StationList, force = false) {
 		const before = this.stations?.selected;
 		this.stations = list;
+		setRates(list.selected.sample_rates_hz);
 		const followed =
 			force ||
 			!before ||
@@ -1104,7 +1118,7 @@ export class AcquireState {
 	}
 
 	/**
-	 * Select the drafted station. A physical DT9837A or LAN-XI module is an experimental station: the first time
+	 * Select the drafted station. A physical LAN-XI module is an experimental station: the first time
 	 * one is used in this window the operator is asked to confirm it (`experimentalAsk`), and the
 	 * selection is sent with the acknowledgment only after `confirmExperimental`.
 	 */
@@ -1700,6 +1714,20 @@ export class AcquireState {
 		}
 	}
 
+	/**
+	 * Keep `levels` as the Default Levels. A setup that is still as a new one is made takes them; one
+	 * that was changed, opened or run keeps its own.
+	 */
+	setDefaultLevels(levels: number[]): string | null {
+		const was = this.setupKey;
+		const asNew = was === configKey(toConfig(defaultSetup()));
+		const wrong = keepDefaultLevels(levels);
+		if (wrong || !asNew || this.locked) return wrong;
+		this.setup.schedule = defaultSetup().schedule;
+		if (this.baseKey === was) this.setBase(this.setupKey);
+		return null;
+	}
+
 	private setBase(key: string) {
 		this.baseKey = key;
 		write(this.localStore, BASE_KEY, key);
@@ -1745,6 +1773,7 @@ export class AcquireState {
 		}
 		const runId = res.state.run_id;
 		this.setBase(key);
+		this.applied?.('random', config, key);
 		// What was sent is what the service holds; its own copy is read back to replace this one.
 		if (runId) this.setHeld({ runId, config, derived: res.derived, views, draft, key, table: this.tableRevision });
 		this.onState(res.state);
@@ -1836,11 +1865,33 @@ export class AcquireState {
 	async arm(overrideAck?: string): Promise<boolean> {
 		const res = await this.act<RandomState>(overrideAck === undefined ? 'Arm' : 'Arm Past Feasibility', 'random.arm', overrideAck === undefined ? {} : { override_ack: overrideAck });
 		if (res) this.onState(res);
+		else this.askAboveSpec();
 		return !!res;
+	}
+
+	/** An arm refused because the run goes above its test spec asks the operator (`AboveSpecDialog`). */
+	private askAboveSpec() {
+		if (this.refusal?.reason === 'above_spec_unconfirmed') this.aboveSpecAsk = (this.refusal.detail?.above_spec as AboveSpec | undefined) ?? null;
+	}
+
+	/** The operator confirmed that the run goes above the test spec: arm it. The service asks once a run. */
+	async confirmAboveSpec(): Promise<boolean> {
+		if (!this.aboveSpecAsk) return false;
+		this.aboveSpecAsk = null;
+		const res = await this.act<RandomState>('Arm', 'random.arm', { above_spec_confirmed: true });
+		if (res) this.onState(res);
+		return !!res;
+	}
+
+	/** The operator went back: nothing is armed. */
+	cancelAboveSpec() {
+		this.aboveSpecAsk = null;
+		if (this.refusal?.reason === 'above_spec_unconfirmed') this.refusal = null;
 	}
 
 	async start(): Promise<boolean> {
 		const res = await this.act<RandomState>('Start', 'random.start');
+		if (!res) this.askAboveSpec();
 		if (res) {
 			this.onState(res);
 			this.model.started();

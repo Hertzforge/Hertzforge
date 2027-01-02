@@ -15,7 +15,7 @@ import type { AppState } from './state.svelte';
 import { ADD_STEP, BY_HAND, BY_HAND_OR_RUN, HAND_NOTES, handParams, handProblems, handSent } from './stepByHand';
 import { asksCount, belongs, blankWords, clearable, COUNT_WORDS, clockSaid, damageAsked, headed, motionsTogether, needed, numbersSaid, localLabel, ofKind, partWords, pickedFrom, placeSaid, recordsOf, shownValue, timeSaid, type Place } from './specifyForm';
 import { revisionsOf } from '$lib/project/issued';
-import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded } from './specifyStages';
+import { acceptances, bringsUp, broughtTogether, byKind, names, outOfDate, products, readFindings, readFlow, readPlan, readStages, recorded, replayMarked, sameNamed, staleOf, type Chosen, type Finding, type Opening, type Flow, type Planned, type Product, type Stage, type Stages, type Stale, type Step, readSuperseded, type Accepted, type Answer, type BroughtIn, type Superseded, readSheetLines, rowsWith, type SheetLine } from './specifyStages';
 
 const NEW_ENVIRONMENT = 'project.new_environment';
 const ADD_EVENT = 'project.add_environment_event';
@@ -92,10 +92,21 @@ const BRING_UP = 'project.bring_up_to_date';
 const UNDO = 'project.undo_last_step';
 const REMOVE_STEP = 'project.remove_derivation_step';
 const WITHDRAW = 'project.withdraw_acceptance';
+const SHEET_LINES = 'project.sheet_assumptions';
+const ADD_LINE = 'project.add_assumption';
+const TAKE_BACK_LINE = 'project.take_back_assumption';
 const REMOVE_SOURCE = 'project.remove_environment_source';
 const CHANGED_SOURCE = 'project.answer_changed_source';
 const SET_ORIGIN = 'project.set_source_origin';
 const COMPARE = 'project.compare_revisions';
+const STOOD = 'project.state_stood';
+const MAKE_MAP = 'project.make_component_map';
+const DERIVE_COMPONENT = 'project.derive_for_component';
+const SINGLE_AXIS = 'project.derive_single_axis';
+/** What is said of a component at Sources, one after another: the form stays, for the next record or the next map. */
+const OF_COMPONENT = new Set(['project.declare_component', STOOD, 'project.declare_region', MAKE_MAP, 'project.check_component_map']);
+/** The forms whose `records` are matrices of the field, and not time histories. */
+const HOLD_AGAINST_FIELD = new Set([MAKE_MAP, 'project.check_component_map']);
 /** The number of the step a finding is put right in: where what it read is missing, the one that made that. */
 const stepNumber = (finding: Finding): string => (finding.field ? String(finding.field.step) : /^Do step (\d+) again\b/.exec(finding.action)?.[1] || finding.step || finding.steps[0]);
 /** Two names of one person, as the service compares them: capitals and spaces aside. */
@@ -508,6 +519,12 @@ export class SpecifyState {
 		return this.readsSeveral && /matri/i.test(this.op?.params.find((p) => p.name === 'source')?.label ?? '');
 	}
 
+	/** The form reads time histories as well as matrices: a map takes either. */
+	get readsHistories(): boolean {
+		const source = this.op?.params.find((p) => p.name === 'source');
+		return !!source && objectKinds(source).includes('time_history');
+	}
+
 	/** The event's sources, and what Screen and Reduce made of them, that the operation can read. */
 	get readable(): LifeEvent['sources'] {
 		const kinds = this.op?.params.find((p) => p.name === 'source');
@@ -518,7 +535,7 @@ export class SpecifyState {
 			return of && b.object !== b.of ? [{ ...of, object: b.object }] : [];
 		});
 		// what a step made can be a source of the event in its own right too: it is read once
-		const reads = (object: ProjectObject | undefined) => !!object && taken.includes(object.kind) && (!this.readsMatrices || object.records === undefined || this.isMatrix(object));
+		const reads = (object: ProjectObject | undefined) => !!object && taken.includes(object.kind) && (!this.readsMatrices || object.records === undefined || object.kind === 'time_history' || this.isMatrix(object));
 		return [...sources, ...made.filter((m) => !sources.some((s) => s.object === m.object))].filter((s) => reads(this.objects.find((o) => o.name === s.object)));
 	}
 
@@ -674,7 +691,7 @@ export class SpecifyState {
 	/** A name that has to be one the event or its derivation holds, as a choice of those. */
 	private byName(p: ParamDescriptor): ParamDescriptor {
 		const list = (names: string[]) => ({ ...p, type: 'enum' as const, options: names.map((name) => ({ value: name, label: name })) });
-		if ((this.opId === REMOVE_SOURCE && p.name === 'name') || (this.opId === CHANGED_SOURCE && p.name === 'source')) return list((this.event?.sources ?? []).map((each) => each.object));
+		if ((this.opId === REMOVE_SOURCE && p.name === 'name') || ([CHANGED_SOURCE, STOOD].includes(this.opId ?? '') && p.name === 'source')) return list((this.event?.sources ?? []).map((each) => each.object));
 		if (this.opId === SET_ORIGIN && p.name === 'name') return list((this.event?.sources ?? []).map((each) => each.object).filter((name) => this.saysNoOrigin(name)));
 		// a revision is not compared with itself
 		if (this.opId === COMPARE && p.name === 'before') return { ...p, options: p.options?.filter((o) => o.value !== this.values.revision).map((o) => (o.value === '' ? { ...o, label: 'The revision before it' } : o)) };
@@ -725,8 +742,11 @@ export class SpecifyState {
 			else if (p.name === 'more' && this.alikeWith().length) out.more = { many: true, heading: 'Sources of the event, and what was made of them', options: this.alikeWith().map((name) => ({ value: name, label: name })) };
 			else if (clearable(p).length) out[p.name] = { many: true, heading: 'Fields to leave with nothing', options: clearable(p).map((name) => ({ value: name, label: name })) };
 			else if (p.name === 'records' && p.multiline && !this.params.some((one) => one.name === 'source')) {
-				const held = [...new Set([...(this.event?.sources ?? []), ...this.read.became].map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && o.kind === 'time_history'));
-				if (held.length) out.records = { many: true, heading: 'Time histories of the event', options: held.map((name) => ({ value: name, label: name })) };
+				const matrices = HOLD_AGAINST_FIELD.has(this.opId ?? '');
+				// a run of the lab test is not the field the map is held against
+				const from = [...(this.event?.sources ?? []), ...this.read.became].filter((each) => !matrices || each.class !== 'lab');
+				const held = [...new Set(from.map((each) => each.object))].filter((name) => this.objects.some((o) => o.name === name && (matrices ? this.isMatrix(o) : !/record numbers/i.test(p.label) && o.kind === 'time_history')));
+				if (held.length) out.records = { many: true, heading: matrices ? 'Field matrices of the event' : 'Time histories of the event', options: held.map((name) => ({ value: name, label: name })) };
 			} else if ((p.name === 'records' || p.name === 'source_records') && read.length) out[p.name] = { many: true, heading: `Records of ${read[0].name}`, options: read[0].records.map((one) => ({ value: String(one.number), label: one.label })) };
 		}
 		return out;
@@ -919,6 +939,7 @@ export class SpecifyState {
 	/** Under each field: the reason of a value suggested, until the person changes it, and what the kind picked means. */
 	get notes(): FieldNotes {
 		const out: FieldNotes = this.opId === ADD_STEP ? { ...HAND_NOTES } : this.opId === ISSUE ? { specification: { text: this.read.asks.specification?.said ? sentence(this.read.asks.specification.said) : '(none) issues the one the derivation ends in.' } } : {};
+		if (this.opId === MAKE_MAP && !String(this.values.bands ?? '').trim()) out.bands = { text: 'Preview with this blank shows what each route reaches and a route for each band, with a button that puts them here.' };
 		if (this.opId === ISSUE && this.read.asks.name?.said) out.name = { text: sentence(this.read.asks.name.said) };
 		if (this.opId === ISSUE && this.read.asks.unchanged?.said) out.unchanged = { text: sentence(this.read.asks.unchanged.said) };
 		if (this.opId === ISSUE && this.inForce.length) out.revises = { text: 'In force for this event now. Pick the one this takes the place of, or leave it and give this one a name of its own.' };
@@ -1293,6 +1314,9 @@ export class SpecifyState {
 		this.runError = null;
 		this.removing = null;
 		this.withdrawing = null;
+		this.lineForm = null;
+		this.sheetLines = this.linesOf = null;
+		this.linesError = null;
 		this.notDone = null;
 		this.findingError = null;
 		this.sheetError = null;
@@ -1455,7 +1479,7 @@ export class SpecifyState {
 		const named = known.filter((b) => series.name === b.object || series.name.startsWith(`${b.object}, `) || series.name.startsWith(`${b.object}: `)).sort((a, b) => b.object.length - a.object.length)[0];
 		const found = named ?? known.find((b) => b.object === title) ?? (of.length === 1 ? known.find((b) => b.object === of[0]) : undefined);
 		const source = found && sources.find((s) => s.object === found.of);
-		return source ? { class: source.class, simulated: source.label === 'SIM' } : null;
+		return source ? { class: source.class, simulated: source.label === 'SIM', ...(source.reached_short ? { reached: source.reached_short } : {}), ...(source.tag ? { tag: source.tag } : {}) } : null;
 	}
 
 	/** Ask where the derivation stands; dropped when a later question overtakes it. */
@@ -2196,6 +2220,7 @@ export class SpecifyState {
 		this.notDone = null;
 	}
 	startWithdraw(finding: string | null): void {
+		if (finding) this.lineForm = null;
 		this.withdrawing = finding;
 		this.whose = '';
 		this.notDone = null;
@@ -2216,6 +2241,57 @@ export class SpecifyState {
 		const done = await this.act(WITHDRAW, { finding: this.withdrawing, by, text: this.why.trim(), ...(whose ? { accepted_by: whose } : {}) }, 'Withdrawing the acceptance');
 		if (done) this.withdrawing = null;
 		return done;
+	}
+
+	/** What the sheet of the derivation lists as assumed or known to differ; null until it is read. */
+	sheetLines = $state.raw<SheetLine[] | null>(null);
+	linesError = $state<string | null>(null);
+	private linesOf: unknown = null;
+	/** Read the lines of the derivation as it stands now, once for each change of the project. It is asked for where the issue is, since it goes through every finding. */
+	async readLines(): Promise<void> {
+		const of = this.readOf;
+		const record = this.record;
+		if (!of || !record || of === this.linesOf || !this.app.catalog?.operations.some((o) => o.id === SHEET_LINES)) return;
+		this.linesOf = of;
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: SHEET_LINES, params: { derivation: record.name } });
+			if (this.linesOf !== of) return;
+			this.sheetLines = readSheetLines(res.views);
+			this.linesError = null;
+		} catch (err) {
+			if (this.linesOf !== of) return;
+			this.sheetLines = null;
+			this.linesError = message(err);
+		}
+	}
+	get canAddLine(): boolean {
+		return !!this.openRecord && this.offered(ADD_LINE);
+	}
+	/** The form open on the list: 'add', or the number of the line being taken back; null for none. */
+	lineForm = $state<string | null>(null);
+	lineSays = $state('');
+	lineKnown = $state(false);
+	openLine(form: string | null): void {
+		if (form) this.withdrawing = null;
+		this.lineForm = form;
+		this.lineSays = '';
+		this.lineKnown = false;
+		this.notDone = null;
+	}
+	/** Add the line written, or take back the one picked, in the name given. */
+	async settleLine(): Promise<boolean> {
+		const form = this.lineForm;
+		const by = this.by.trim();
+		const text = this.lineSays.trim();
+		if (!form) return false;
+		if (form === 'add' && !text) this.notDone = 'Write the line, one sentence.';
+		else if (!by) this.notDone = form === 'add' ? 'Give the name of the person who adds it.' : 'Give the name of the person who takes it back.';
+		else {
+			const done = form === 'add' ? await this.act(ADD_LINE, { text, kind: this.lineKnown ? 'known_difference' : 'assumption', by }, 'Adding the line') : await this.act(TAKE_BACK_LINE, { line: form, by }, 'Taking the line back');
+			if (done) this.openLine(null);
+			return done;
+		}
+		return false;
 	}
 
 	/** The steps as they stood before a press that took one back, took one out or ran several again, until the record is read again. */
@@ -2256,9 +2332,10 @@ export class SpecifyState {
 				this.runError = null;
 				this.settledSaid = '';
 				this.closeFlow();
-				if (op !== WITHDRAW) this.stood = { op, steps: this.steps };
+				if (op !== WITHDRAW && op !== ADD_LINE && op !== TAKE_BACK_LINE) this.stood = { op, steps: this.steps };
 				const views = withoutRecord(res.views.filter((v) => !(v.view === 'reading' && v.title === UNDERSTOOD)));
-				this.result = views.length ? { title: this.app.catalog?.operations.find((o) => o.id === op)?.title ?? doing, views, units: this.app.units.name ?? undefined } : null;
+				// the list a line was added to is on the page
+				if (op !== ADD_LINE && op !== TAKE_BACK_LINE) this.result = views.length ? { title: this.app.catalog?.operations.find((o) => o.id === op)?.title ?? doing, views, units: this.app.units.name ?? undefined } : null;
 			}
 			if (res.project) this.app.project.apply(res.project);
 			else {
@@ -2376,6 +2453,21 @@ export class SpecifyState {
 		this.suggested = { ...this.suggested, ...Object.fromEntries(taken.map((each) => [each.name, { value: each.value, reason: each.reason }])) };
 		const left = (this.offers ?? []).filter((each) => !taken.some((one) => one === each));
 		this.offers = left.length ? left : null;
+	}
+
+	/** The bands a preview of Make Map suggests, a line each as they are typed; '' where the form takes none. Of two routes of one band, the first is the one suggested. */
+	get bandsShown(): string {
+		if (this.opId !== MAKE_MAP || !this.result) return '';
+		const bands = Map.groupBy(rowsWith(this.result.views, 'Band', 'Route', 'As Typed'), (row) => row.Band);
+		return [...bands.values()].map(([first]) => first['As Typed']).join('\n');
+	}
+	/** Put them in the form, to be changed there. */
+	takeBands(): void {
+		const value = this.bandsShown;
+		if (!value) return;
+		this.values = { ...this.values, bands: value };
+		this.edit('bands');
+		this.suggested = { ...this.suggested, bands: { value, reason: 'Change a line to change its band or its route, and Preview shows what that gives.' } };
 	}
 
 	private refuse(err: unknown): void {
@@ -2616,7 +2708,7 @@ export class SpecifyState {
 			}
 			// the form keeps what it was run with, on the same objects, so Apply again is the same step
 			// again; at Sources it opens on what the event still lacks, and past an issue on what is next
-			if (op.id === ACCEPT || op.id === ISSUE || (this.stage === 0 && res.project && JSON.stringify(res.project.objects) !== JSON.stringify(this.objects))) this.opId = null;
+			if (op.id === ACCEPT || op.id === ISSUE || (this.stage === 0 && !OF_COMPONENT.has(op.id) && res.project && JSON.stringify(res.project.objects) !== JSON.stringify(this.objects))) this.opId = null;
 			else if (this.op === op) this.held = new Set(this.formParams.map((p) => p.name));
 			const anew = EACH_TIME[op.id];
 			if (anew && this.op === op) {
@@ -2634,6 +2726,9 @@ export class SpecifyState {
 			this.byStage = false;
 			const screen = op.id === START ? this.stages.findIndex((each) => each.operations.includes(SCREEN_DATA) || each.name === 'Screen') : -1;
 			if (screen > 0) [this.stage, this.opId] = [screen, null];
+			// the component's own environment has its records mapped already: what is next is the limit over them
+			const combine = op.id === DERIVE_COMPONENT && life ? this.stages.findIndex((each) => each.operations.includes(SINGLE_AXIS)) : -1;
+			if (combine > 0) [this.stage, this.opId] = [combine, null];
 			if (res.project) this.app.project.apply(res.project);
 			else void this.refresh();
 			if (renamed) this.app.project.clickObject(renamed, this.objects.map((o) => o.name));

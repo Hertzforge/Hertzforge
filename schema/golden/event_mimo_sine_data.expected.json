@@ -571,12 +571,17 @@
    },
    {
     "id": "err",
-    "quantity": "error",
-    "channels": null,
+    "quantity": "control_error",
+    "channels": [
+     1,
+     2,
+     3,
+     4
+    ],
     "views": [
      {
       "view": "spectrum",
-      "title": "Error",
+      "title": "Control Error",
       "x": {
        "label": "Frequency",
        "unit": "Hz",
@@ -681,6 +686,30 @@
          "values": [
           0.25,
           -0.5
+         ]
+        }
+       },
+       {
+        "name": "Target",
+        "role": "reference",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          100.0,
+          200.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          0.0,
+          0.0
          ]
         }
        },

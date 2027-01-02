@@ -102,6 +102,12 @@ impl<F: PulseFirer> ClassicalShockService<F> {
     /// closed loop, before the identification, or when the built-in has no first drive
     /// to give.
     pub fn review_drive_vpk(&self) -> Option<(f64, f64)> {
+        let (drive, level_db) = self.review_drive()?;
+        Some((peak(&drive) * db_scale(level_db), level_db))
+    }
+
+    /// That first drive at full level, V, on the pulse's grid, and that level, dB.
+    pub(super) fn review_drive(&self) -> Option<(Vec<f64>, f64)> {
         let control = self.cfg.control.as_ref()?;
         let closed = self.closed.as_ref()?;
         let setup = closed.setup(
@@ -128,7 +134,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         } else {
             self.current_level_db()
         };
-        Some((peak(&drive) * db_scale(level_db), level_db))
+        Some((drive, level_db))
     }
 
     /// Refuse a level move whose drive would pass the drive abort.
@@ -145,6 +151,13 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             });
         }
         Ok(())
+    }
+
+    /// The most frames the identification's response may be heard after its drive: 0 on a
+    /// station that plays what it is given at once.
+    pub fn identification_late_max(&self) -> usize {
+        let block = self.cfg.control.as_ref().map_or(0, |c| c.sysid.nfft);
+        self.firer.delay_search_frames().min(block / 2)
     }
 
     /// The identification for the review view: `None` until identification
@@ -207,7 +220,21 @@ impl<F: PulseFirer> ClassicalShockService<F> {
         }
         self.transition(RunState::SysId);
         let fs = self.fs_hz();
-        let mut drive = control.sysid.build_excitation(fs);
+        let mut sysid = control.sysid.clone();
+        if let Some(level_db) = control.sysid_level_db {
+            let unit = SysIdConfig {
+                drive_rms: 1.0,
+                ..sysid.clone()
+            };
+            let mut noise = unit.build_excitation(fs);
+            fade_ends(&mut noise, fs);
+            match self.identification_drive(&control, level_db, peak(&noise))? {
+                Some(v) => sysid.drive_rms = v,
+                // Stopped, or ended by a trip, on a level step.
+                None => return Ok(self.state),
+            }
+        }
+        let mut drive = sysid.build_excitation(fs);
         fade_ends(&mut drive, fs);
         let pk = peak(&drive);
         if pk > control.drive_vpk_ceiling {
@@ -222,55 +249,9 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 ),
             });
         }
-
-        let cancel = Arc::clone(&self.cancel);
-        let mut observer = self.block_observer.take();
-        let fired = {
-            let mut ctl = FireControl {
-                cancel: Some(cancel.as_ref()),
-                observer: observer.as_deref_mut(),
-                hooks: None,
-            };
-            self.firer.fire(&drive, 0.0, &mut ctl)
-        };
-        self.block_observer = observer;
-        self.drain_warnings(None);
-        let response = match fired {
-            Ok(Some(r)) => r,
-            Ok(None) => {
-                return Err(ServiceError::Fire(
-                    "identification needs the measured response".into(),
-                ))
-            }
-            Err(ServiceError::Cancelled {
-                frames_done,
-                frames_committed,
-                frames_expected,
-            }) => {
-                self.log.push(EventKind::FireCancelled {
-                    pulse: 0,
-                    frames_done,
-                    frames_committed,
-                    frames_expected,
-                });
-                let _ = self.stop_capture_inner();
-                let _ = self.firer.stop();
-                self.transition(RunState::Stopped);
-                return Ok(self.state);
-            }
-            Err(e) => return Err(e),
-        };
-        if let Some(o) = self.firer.take_input_overload() {
-            self.latch_trip(TripKind::InputOverload(o));
+        let Some(response) = self.play_identification(&drive)? else {
             return Ok(self.state);
-        }
-        if response.len() != drive.len() {
-            return Err(ServiceError::Fire(format!(
-                "identification played {} samples and measured {}",
-                drive.len(),
-                response.len()
-            )));
-        }
+        };
 
         // A station that holds the drive itself is heard late, by a time of its
         // own at each run's start and the same at every play after it. Left in,
@@ -317,11 +298,13 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             });
         }
         let mean = measured.in_band_mean_coherence;
+        let inputs = self.read_inputs(&control, &drive, &response, late);
         let closed = self
             .closed
             .as_mut()
             .ok_or_else(|| ServiceError::Internal("no closed loop at identification".into()))?;
         closed.sysid = Some(measured);
+        closed.inputs = inputs;
         let plant = if mean >= control.sysid.min_mean_coherence {
             Some(
                 GridPlant::new(&believed, &control, &closed.grid)
@@ -1143,10 +1126,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
             }
         }
         let caps = self.firer.path().capabilities();
-        let peaks = vec![MeasuredPeak {
-            channel: self.control_channel_name.clone(),
-            peak_eu: peak_g,
-        }];
+        let peaks = self.measured_peaks(peak_g);
         let bp = self.cfg.drive_limit.between_pulse(&caps, &peaks);
         if bp.scale_factor < 1.0 {
             self.next_pulse_scale = bp.scale_factor;

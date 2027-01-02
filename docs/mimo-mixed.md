@@ -216,6 +216,9 @@ names you may see:
 | Unknown band law, ceiling rule or fill rule; law not in the catalog | A choice the service does not know |
 | Reference not accepted | The floor's reference cannot be used |
 
+The review says for each limit channel whether its limit will hold the floor down, where and by how
+much. A limit does not hold the tones down, nor a narrowband with a law of its own.
+
 A prediction over a ceiling is said at review: you may still override with your words, and the
 ceiling rule then holds the tones down for the whole run. A forecast that cannot fit is refused at
 review, and no override passes it.
@@ -268,7 +271,12 @@ in a line and the prediction. Every part's switch is in the parts table; the flo
 - **The pages:** the control spectra with their alarm and abort lines; the residual with the tones
   taken out, with the cross terms; the cross terms alone; the drives; each tone's amplitude and phase
   history at every control; each narrowband's level against its statement. The service draws these
-  seven and no others.
+  and no others.
+- **Control Error**, in **+ Plot** beside **Control**: how far each control's floor is from its
+  reference in dB, flat at 0, with its alarm and abort bands. Each tone and narrowband is a short bar
+  at its frequency, on the control furthest out. Where a limit holds the floor down, the limited
+  channel takes the floor's place and the stretch is named, as in **Ch 5 Limit Active**. Choose the
+  plot's channels to read one control.
 - **The log:** every state, level, hold, part switch, limit, alarm and trip, with your words.
 
 The screen offers no control to change a law's parameters during the run, to take a control out at
@@ -311,7 +319,8 @@ and mode change, and every hold, part switch, alarm, limit and trip. The end say
 ended and holds every override again. Every input as read and every drive as played are kept as
 time histories unless the setup switches them off.
 
-**Open in Analysis** turns the folder into a project:
+Once the run has ended it is added to the open project (`docs/shell-layout.md`, "Tests in the
+project"), and **Open in Analysis** shows it there. What the folder holds becomes:
 
 | In the run folder | In the project |
 |---|---|

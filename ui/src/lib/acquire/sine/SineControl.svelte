@@ -13,6 +13,7 @@
 	import LawPanel from '../law/LawPanel.svelte';
 	import { rowName } from '../mimo/mimoSetup';
 	import NumberField from '../NumberField.svelte';
+	import Section from '$lib/shell/pane/Section.svelte';
 	import { defaultSineSetup } from './sineSetup';
 	import type { SineStore } from './sineStore.svelte';
 
@@ -129,7 +130,8 @@
 						<NumberField id="nc-hz" label="Bandwidth" unit="Hz" step={1} min={0} bind:value={c.tracking.hz} errors={errs('control.tracking')} warnings={W['control.tracking'] ?? []} disabled={locked} testid="sine-tracking-hz" />
 					{/if}
 				</div>
-				<p class="aq-small aq-muted">Usual: 10% of the frequency, at most 100 Hz. A sweep too fast for the filter is warned of or refused.</p>
+				<p class="aq-small aq-muted">Usual: 10% of the frequency, at most 100 Hz. For a sweep too fast for it the filter sets itself wider.</p>
+				{#if dry?.tracking.set_to}<p class="aq-notice aq-small" data-testid="sine-tracking-set">{dry.tracking.message}</p>{/if}
 			</div>
 
 			<div class="aq-group">
@@ -157,17 +159,17 @@
 				<h2 id="nc-guards">Guards</h2>
 				<span class="aq-sub">The core holds every law to these, whichever law it is.</span>
 				<span class="aq-spacer"></span>
-				<button class="btn ghost sm" aria-expanded={advanced} onclick={() => (advanced = !advanced)} data-testid="sine-guards-open">{advanced ? 'Hide' : 'Show'}</button>
 				<button class="btn ghost sm" onclick={usual} disabled={locked} title="Put every setting back to its usual value">Defaults</button>
 			</div>
 			<p class="aq-lead aq-small lead">A law gives one amplitude a tick, a number at or above zero. The core then limits how far it may move, keeps it under the limit channels and the drive ceiling, and stops the run when the law keeps failing.</p>
-			{#if advanced || guardFindings}
+			<Section summary="Guard Settings" bind:open={advanced} needed={guardFindings} testid="sine-guards-open">
 				<div class="aq-fields">
 					{#each GUARDS as s (s.key)}
 						<NumberField id="nc-{s.key}" label={s.label} unit={s.unit} integer={s.integer} step={s.step} min={s.min} max={s.max} value={c[s.key]} onchange={(v) => (c[s.key] = v ?? NaN)} errors={errs(`control.${s.key}`)} help="{s.help} Usual: {DEF[s.key]}." disabled={locked} testid="sine-{s.key}" />
 					{/each}
 				</div>
-			{:else}
+			</Section>
+			{#if !advanced && !guardFindings}
 				<p class="aq-small aq-muted" data-testid="sine-guards-summary">At most {formatNumber(c.max_step_db, 3)} dB a tick and {formatNumber(c.max_rise_db_per_s, 4)} dB a second up; {c.law_misses} unusable calls in a row stop the run.</p>
 			{/if}
 		</section>
@@ -201,7 +203,7 @@
 		color: var(--text-2);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

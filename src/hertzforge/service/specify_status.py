@@ -14,6 +14,7 @@ from typing import Any
 
 from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord, since_issue
+from hertzforge.core.derivation_inputs import agent_waiting
 from hertzforge.core.environment import Environment, nothing_changes
 from hertzforge.core.specify_findings import SEVERITIES
 from hertzforge.core.wording import count_of
@@ -117,6 +118,25 @@ def _of_event(project: Any, record: DerivationRecord) -> list[dict[str, Any]]:
              'agent': agents[of, value]} for of, value in life.unapproved(record.event)]
 
 
+def _elsewhere(project: Any, record: DerivationRecord) -> list[dict[str, Any]]:
+    """The same of each derivation this one rests on, whose name each has as its `derivation`: they
+    are approved with this one, by who issues it."""
+    if record.frozen:
+        return []
+    return [{**each, 'derivation': held.derivation}
+            for held in agent_waiting(project, record, None)
+            for each in _of_steps(held.record, held.steps) + (
+                _of_event(project, held.record) if held.values else [])]
+
+
+def _of_steps(record: DerivationRecord, chosen: list[tuple[int, str]]) -> list[dict[str, Any]]:
+    """The values an agent chose of a derivation's steps, each (step, param) of `chosen`."""
+    steps = record.steps
+    return [{'step': k + 1, 'param': param, 'value': steps[k]['params'].get(param),
+             'agent': steps[k]['chosen'].get(param, steps[k].get('recorded_by', {})).get('name')}
+            for k, param in chosen]
+
+
 def _to_confirm(project: Any, record: Any) -> list[dict[str, Any]]:
     """What an agent imported that this derivation rests on and a person has not confirmed."""
     name = next(name for name, each in project.items() if each is record)
@@ -173,10 +193,8 @@ def status(project: Any, name: str, suggestions: bool = True) -> dict[str, Any]:
                         'steps': [int(k) for k in of.split(', ')], 'by_step': int(by)}
                        for table in history for stage, finding, of, by, digits, _shown in table['rows']],
         'facts': facts_of(record.steps), 'undo': undoes(project, name),
-        'to_approve': [{'step': k + 1, 'param': param, 'value': record.steps[k]['params'].get(param),
-                        'agent': record.steps[k]['chosen'].get(
-                            param, record.steps[k].get('recorded_by', {})).get('name')}
-                       for k, param in record.unapproved()] + _of_event(project, record),
+        'to_approve': [*_of_steps(record, record.unapproved()), *_of_event(project, record),
+                       *_elsewhere(project, record)],
         'for_a_person': _to_confirm(project, record) if record.frozen else [
             *_to_confirm(project, record),
             *({'operation': ACCEPT, 'finding': finding, 'or': clears.get(finding, action)}

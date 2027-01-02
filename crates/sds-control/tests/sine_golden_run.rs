@@ -7,8 +7,8 @@
 //! fixed; each law call's measured duration (`call_us`, a wall-clock figure) set to
 //! zero; and each stream cut to its first [`CUT_FRAMES`] frames, its `stream.json`
 //! and the end's counts saying so (`cut_from_frames`, the frames the run recorded).
-//! The cut is the golden folder's alone: the identification's noise burst is
-//! 131 072 frames, which no folder of 64 KB holds.
+//! The cut is the golden folder's alone: the identification's level steps and
+//! its noise burst are over 100 000 frames, which no folder of 64 KB holds.
 //!
 //! `scripts/make_golden_runs.sh` rewrites the folder (this test with
 //! `HERTZFORGE_WRITE_GOLDEN_RUNS=1`); otherwise the test only compares.

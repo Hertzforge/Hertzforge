@@ -1,6 +1,6 @@
 {
   "test": "classical_shock",
-  "run_uid": "20261227-005005-409f7de2",
+  "run_uid": "20270101-011813-34564f40",
   "run_id": "s-0001",
   "title": "Pulse, not issued",
   "operator": "Operator",
@@ -32,16 +32,16 @@
     "record_len": 1024
   },
   "build": {
-    "version": "0.1.54",
+    "version": "0.1.58",
     "commit": null,
     "dirty": null
   },
   "armed": {
-    "unix": 1798332605.466104,
+    "unix": 1798766293.835123,
     "utc_offset_s": -25200
   },
   "start": {
-    "unix": 1798332605.496252,
+    "unix": 1798766293.857662,
     "utc_offset_s": -25200,
     "station_frame": 0
   },

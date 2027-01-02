@@ -16,8 +16,11 @@ use super::view::{
     Notch, Prediction, PulseFigures, Row, SrsFigures, Trip, TripFacts,
 };
 use crate::protocol::{num, ErrorCode, MethodError};
+use crate::pulse::live::{Estimate, Estimator, Watched};
 use crate::pulse::observe::{Observed, Watch};
+use crate::pulse::sentence;
 use crate::station::{self, class_name, NiScanner, StationPlan};
+use crate::views::LimitHolds;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_law_host::DiagnosticSpec;
 use hertzforge_shock_common::ShockRunMode;
@@ -137,6 +140,14 @@ pub trait SrsEngine: Send {
     /// What the run's record says of the station armed, and its streams' links;
     /// taken once, after an arm.
     fn take_station_facts(&mut self) -> Option<StationFacts> {
+        None
+    }
+    /// How many short plays looked for the identification's level, ahead of it.
+    fn identification_steps(&self) -> usize {
+        0
+    }
+    /// What the identification predicts of every input, once it is done.
+    fn review(&self) -> Option<crate::review::Review> {
         None
     }
     /// The identification as the record keeps it, once done.
@@ -497,6 +508,9 @@ fn forward_log(seen: &mut usize, log: &mut Vec<LogLine>, svc: &SrsShockService, 
     for e in events.iter().skip(*seen) {
         let line: Option<LogLine> = match &e.kind {
             EventKind::Note { text } => Some(("note", text.clone(), None)),
+            EventKind::DriverWarning { text, .. } => {
+                Some(("note", format!("driver: {text}"), None))
+            }
             EventKind::PulseFired {
                 seq,
                 level_db,
@@ -766,6 +780,19 @@ impl ServiceEngine {
                 limits,
             };
         };
+        let n = v.band_hz.len();
+        let mut held = LimitHolds {
+            channel: vec![None; n],
+            error_db: vec![f64::NAN; n],
+        };
+        for (band, limit, error_db) in svc.limit_holds(v.commanded_db) {
+            let of = self
+                .cfg
+                .as_deref()
+                .and_then(|c| c.limit_channels.get(limit));
+            held.channel[band] = of.map(|l| l.channel);
+            held.error_db[band] = error_db;
+        }
         let (alarm_lo, alarm_hi): (Vec<f64>, Vec<f64>) = v.alarm.iter().copied().unzip();
         let (abort_lo, abort_hi): (Vec<f64>, Vec<f64>) = v.abort.iter().copied().unzip();
         PulseFigures {
@@ -780,6 +807,7 @@ impl ServiceEngine {
                     abort_lo,
                 },
                 measured: Some(v.measured_srs.clone()),
+                held,
             }),
             measured: Some(v.measured.clone()),
             drive: v.drive.clone(),
@@ -800,7 +828,8 @@ impl ServiceEngine {
         let bands = svc.band_freqs().to_vec();
         set.channels
             .iter()
-            .filter_map(|ch| {
+            .zip(&cfg.limit_channels)
+            .filter_map(|(ch, row)| {
                 let predicted = svc
                     .last_predicted_limit_srs()
                     .iter()
@@ -815,6 +844,7 @@ impl ServiceEngine {
                     }
                 };
                 Some(LimitFigures {
+                    channel: row.channel,
                     name: ch.name.clone(),
                     bands_hz: bands.clone(),
                     predicted,
@@ -848,7 +878,7 @@ impl SrsEngine for ServiceEngine {
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &plan.data_root,
                     &plan.bind,
                     &built.provenance.station_label,
@@ -890,12 +920,15 @@ impl SrsEngine for ServiceEngine {
             crate::random::record::TAP_BLOCK_FRAMES,
             buffers,
         );
-        let recorded = ShotRecording::wrap(
-            built.backend,
-            inputs_tap,
-            drives_tap,
-            plan.station_frame.clone(),
-            plan.shots.clone(),
+        let recorded = Watched::wrap(
+            ShotRecording::wrap(
+                built.backend,
+                inputs_tap,
+                drives_tap,
+                plan.station_frame.clone(),
+                plan.shots.clone(),
+            ),
+            self.ctx.live.clone(),
         );
         self.station_facts = Some(StationFacts {
             source: station::source_of(class),
@@ -960,6 +993,16 @@ impl SrsEngine for ServiceEngine {
             .map(|t| t.synthesize(adopted).len())
             .unwrap_or(0)
             + svc.ring_out_samples();
+        let mut limited: Vec<u32> = plan.cfg.monitors.iter().map(|m| m.channel).collect();
+        limited.extend(plan.cfg.limit_channels.iter().map(|l| l.channel));
+        if plan.cfg.peak_accel_g.is_some() {
+            let control = crate::random::record::input_rows(&plan.table)
+                .into_iter()
+                .find(|c| c.role == ChannelRole::Control);
+            limited.extend(control.map(|c| c.index));
+        }
+        let band = (svc.config().f_lo_hz, svc.config().f_hi_hz);
+        self.ctx.live.arm(&plan.table, &limited, adopted, band);
         self.cfg = Some(plan.cfg.clone());
         self.table = plan.table;
         self.law_values = plan.law_values;
@@ -990,7 +1033,31 @@ impl SrsEngine for ServiceEngine {
             .ok_or_else(|| fault("the run is not armed"))?
             .review;
         self.expected.store(0, Ordering::Relaxed);
+        let heard = self.svc()?.burst_estimate().map(|how| {
+            self.ctx.live.identify(Estimator {
+                least: how.least(),
+                block: how.least(),
+                // The pulse's first sample of drive and of response are one instant, as the
+                // identification reads them.
+                late: 0,
+                estimate: Box::new(move |drive, response| {
+                    let e = how.so_far(drive, response)?;
+                    Some(Estimate {
+                        gain: e.h.iter().map(|(re, im)| re.hypot(*im)).collect(),
+                        // The controller keeps the response's conjugate.
+                        phase_deg: e
+                            .h
+                            .iter()
+                            .map(|(re, im)| (-im).atan2(*re).to_degrees())
+                            .collect(),
+                        freqs_hz: e.freqs_hz,
+                        coherence: e.coherence,
+                    })
+                }),
+            })
+        });
         let r = self.svc()?.run_sysid();
+        drop(heard);
         self.ctx.progress.end();
         let svc = self
             .svc
@@ -1010,6 +1077,14 @@ impl SrsEngine for ServiceEngine {
             (Err(hertzforge_srs::ServiceError::Cancelled(_)), _) => {
                 Err(fault("identification was stopped"))
             }
+            // The station did as asked; the article needs more drive than the ceiling
+            // allows. Nothing was identified and nothing fires.
+            (Err(e @ hertzforge_srs::ServiceError::IdentificationLevel { .. }), _) => {
+                Ok(Identified::Held {
+                    facts: None,
+                    message: sentence(&e.to_string()),
+                })
+            }
             (Err(e), _) => Err(fault(e)),
             (Ok(()), RunState::AwaitingReview) => Ok(Identified::Done {
                 facts: facts.ok_or_else(|| fault("identification left no summary"))?,
@@ -1019,14 +1094,7 @@ impl SrsEngine for ServiceEngine {
                 facts,
                 message: status.held.map_or_else(
                     || "Identification held the run.".to_owned(),
-                    |h| {
-                        let w = h.to_string();
-                        let mut c = w.chars();
-                        match c.next() {
-                            Some(f) => format!("{}{}.", f.to_uppercase(), c.as_str()),
-                            None => w,
-                        }
-                    },
+                    |h| sentence(&h.to_string()),
                 ),
             }),
             (Ok(()), RunState::Aborted) => {
@@ -1166,7 +1234,7 @@ impl SrsEngine for ServiceEngine {
             coherence,
             freqs_hz: freqs,
             gain,
-            floor: v.h_floor,
+            floor: Some(v.h_floor),
             hold: ident.min_mean_coherence,
             unit: self.unit.clone(),
             limit_frf,
@@ -1273,6 +1341,15 @@ impl SrsEngine for ServiceEngine {
         checks
     }
 
+    fn identification_steps(&self) -> usize {
+        self.svc.as_ref().map_or(0, |s| s.identification_steps())
+    }
+
+    fn review(&self) -> Option<crate::review::Review> {
+        let found = self.svc.as_ref()?.review()?;
+        Some(super::review::review(&found, &self.table))
+    }
+
     fn ident_record(&self) -> Option<IdentRecord> {
         let v = self.svc.as_ref()?.identification_view()?;
         let (lo, hi) = v.band_hz;
@@ -1333,6 +1410,7 @@ mod prerun_tests {
             signals: crate::pulse::rails::Signals::default(),
             progress: Arc::new(crate::pulse::rails::Progress::default()),
             sim_speed: 0.0,
+            live: Arc::default(),
         });
         let checks = e.prerun_checks();
         assert_eq!(checks.len(), 1);

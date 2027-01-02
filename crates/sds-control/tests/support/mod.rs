@@ -711,3 +711,62 @@ pub fn plant_row(index: u32, role: &str, node: u32, direction: &str) -> Value {
         "node": node, "direction": direction
     })
 }
+
+/// A `spectrogram` view as received.
+pub struct Gram {
+    pub view: Value,
+    pub edges: Vec<f64>,
+    pub times: Vec<f64>,
+    pub values: Vec<f64>,
+}
+
+impl Gram {
+    /// The first view of the frame's plot `id`.
+    pub fn of(e: &Event, id: &str) -> Gram {
+        let plots = e.data()["plots"].as_array().unwrap();
+        let plot = plots.iter().find(|p| p["id"] == id).unwrap();
+        let view = plot["views"][0].clone();
+        assert_eq!(view["view"], "spectrogram", "{plot}");
+        let d = e.decoded.as_ref().expect("a binary frame");
+        let of = |k: &str| d.array(&view[k]).unwrap().to_f64();
+        let g = Gram {
+            edges: of("edges"),
+            times: of("times"),
+            values: of("values"),
+            view: view.clone(),
+        };
+        assert_eq!(g.values.len(), g.times.len() * (g.edges.len() - 1));
+        assert!(g.times.windows(2).all(|w| w[1] > w[0]));
+        g
+    }
+    pub fn row(&self, r: usize) -> &[f64] {
+        let n = self.edges.len() - 1;
+        &self.values[r * n..(r + 1) * n]
+    }
+    /// The largest level of row `r`, and the column it is in as its two edges.
+    pub fn peak(&self, r: usize) -> (f64, f64, f64) {
+        let row = self.row(r);
+        let c = (0..row.len())
+            .max_by(|a, b| row[*a].total_cmp(&row[*b]))
+            .unwrap();
+        (row[c], self.edges[c], self.edges[c + 1])
+    }
+    /// The mean square of row `r` from `lo` to `hi` Hz, of a density.
+    pub fn mean_square(&self, r: usize, lo: f64, hi: f64) -> f64 {
+        self.row(r)
+            .iter()
+            .zip(self.edges.windows(2))
+            .map(|(v, e)| v * (e[1].min(hi) - e[0].max(lo)).max(0.0))
+            .sum()
+    }
+}
+
+/// A `spectrum` view's first series as received.
+pub fn first_series(e: &Event, id: &str) -> (Vec<f64>, Vec<f64>) {
+    let plots = e.data()["plots"].as_array().unwrap();
+    let plot = plots.iter().find(|p| p["id"] == id).unwrap();
+    let s = &plot["views"][0]["series"][0];
+    let d = e.decoded.as_ref().expect("a binary frame");
+    let of = |k: &str| d.array(&s[k]).unwrap().to_f64();
+    (of("x"), of("y"))
+}

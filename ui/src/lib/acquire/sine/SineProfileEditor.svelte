@@ -7,12 +7,15 @@
 	 * table the service draws the profile as acceleration, velocity and displacement at full level,
 	 * with its kinematics: a computation, never a measurement. The shell computes none of it.
 	 */
+	import { ON_PEAK_G } from '../pulse/pulseScale';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import { formatFixed, formatNumber } from '$lib/viz/format';
+	import SpecScale from '../SpecScale.svelte';
 	import SineKinematics from './SineKinematics.svelte';
 	import SineProfileTable from './SineProfileTable.svelte';
-	import { hasProfileText, sineTitle } from './sineSetup';
+	import { hasProfileText, quantityUnit, sineTitle } from './sineSetup';
 	import type { SineStore } from './sineStore.svelte';
 
 	interface Props {
@@ -32,6 +35,17 @@
 	const views = $derived((dryViews.length ? dryViews : (check?.views ?? [])).filter((v) => v.view === 'spectrum'));
 	const findings = $derived(check ? [...check.errors.map((e) => ({ level: 'error' as const, message: e.message })), ...check.warnings.map((e) => ({ level: 'warning' as const, message: e.message }))] : []);
 	const note = $derived(sine.imported);
+	const scaled = $derived.by(() => {
+		const x = sine.check && sine.checkedKey === sine.key ? sine.check.derived?.scale : undefined;
+		if (!x) return null;
+		const at = (v: number, q: (typeof x.rows)[number]['quantity']) => `${formatNumber(v, 4)} ${quantityUnit(q)}`;
+		return {
+			db: x.db,
+			message: x.message,
+			whole: { at: 'Peak over the band', before: `${formatFixed(x.spec_peak_g)} g`, after: `${formatFixed(x.peak_g)} g` },
+			rows: x.rows.map((r) => ({ at: `${formatNumber(r.freq_hz)} Hz`, before: at(r.spec_value, r.quantity), after: at(r.value, r.quantity) }))
+		};
+	});
 	let pasted = $state('');
 	let path = $state('');
 	let reading = $state(false);
@@ -83,7 +97,7 @@
 			<div class="aq-group">
 				<h3>Paste or Read Rows</h3>
 				<p class="aq-lead aq-small">A header row naming the frequency column and the quantity columns (accel_g, velocity_ips, disp_pp_in), then one row a line with one value in each, separated by tabs, commas, semicolons or spaces. Lines starting with # are comments. The rows replace the table; the bands stay.</p>
-				<textarea class="field mono rows" rows="4" bind:value={pasted} disabled={locked} aria-label="Pasted profile rows" placeholder={'freq_hz, disp_pp_in, accel_g\n20, 0.0097,\n45, , 1\n2000, , 1'} data-testid="sine-profile-paste"></textarea>
+				<textarea class="field mono rows" rows="8" bind:value={pasted} disabled={locked} aria-label="Pasted profile rows" placeholder={'freq_hz, disp_pp_in, accel_g\n20, 0.0097,\n45, , 1\n2000, , 1'} data-testid="sine-profile-paste"></textarea>
 				<div class="row">
 					<button class="btn sm" disabled={locked || !hasProfileText(pasted) || reading || !sine.connected} onclick={readText} data-testid="sine-profile-read-text">Read Pasted Rows</button>
 				</div>
@@ -98,6 +112,7 @@
 				{/if}
 			</div>
 		</section>
+		<SpecScale acq={sine} on={ON_PEAK_G} shown={scaled} />
 	</div>
 
 	<section class="aq-panel preview" aria-labelledby="np-prev" data-testid="sine-profile-preview" data-state={sine.validating ? 'busy' : views.length ? 'ok' : 'none'}>
@@ -188,7 +203,7 @@
 		min-width: 0;
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

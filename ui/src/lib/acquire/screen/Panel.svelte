@@ -11,6 +11,8 @@
 	import PlotOptions from '../plots/PlotOptions.svelte';
 	import { customBody, type PlotBodies, type PlotExtras } from './bodies';
 	import { cardWords } from './layout';
+	import Icon from '$lib/shell/Icon.svelte';
+	import { escapeRestores } from '$lib/shell/enlarge';
 	import MenuItem from './MenuItem.svelte';
 	import Popover from './Popover.svelte';
 	import type { ScreenState } from './screen.svelte';
@@ -115,6 +117,7 @@
 	style:grid-column="{at.x + 1} / span {at.w}"
 	style:grid-row="{at.y + 1} / span {at.h}"
 	style:transform={lifted ? `translate(${lifted.dx}px, ${lifted.dy}px)` : undefined}
+	use:escapeRestores={{ on: maximized, restore: () => screen.toggleMaximize(panel.id) }}
 >
 	<!-- svelte-ignore a11y_no_static_element_interactions (the title is a pointer handle; the grip is its keyboard way) -->
 	<header onpointerdown={(e) => onstart(e, 'move')} {ondblclick}>
@@ -139,12 +142,8 @@
 					<svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M2 4h10M2 10h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /><circle cx="5" cy="4" r="1.7" fill="var(--bg-1)" stroke="currentColor" stroke-width="1.3" /><circle cx="9.5" cy="10" r="1.7" fill="var(--bg-1)" stroke="currentColor" stroke-width="1.3" /></svg>
 				</button>
 			{/if}
-			<button class="btn ghost icon sm" data-testid="panel-maximize" aria-pressed={maximized} aria-label={maximized ? `Restore ${title}` : `Fill the page with ${title}`} title={maximized ? 'Restore' : 'Fill the page'} onclick={() => screen.toggleMaximize(panel.id)}>
-				{#if maximized}
-					<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M5.5 1.5v4h-4M8.5 12.5v-4h4M5.5 5.5L1.5 1.5M8.5 8.5l4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				{:else}
-					<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M8.5 1.5h4v4M5.5 12.5h-4v-4M12.5 1.5L8 6M1.5 12.5L6 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-				{/if}
+			<button class="btn ghost icon sm" data-testid="panel-maximize" aria-pressed={maximized} aria-label={maximized ? `Restore ${title}` : `Fill the Page With ${title}`} title={maximized ? 'Restore (Esc)' : 'Fill the Page'} onclick={() => screen.toggleMaximize(panel.id)}>
+				<Icon name={maximized ? 'restore' : 'maximize'} size={13} />
 			</button>
 			{#if panel.kind === 'plot'}
 				<button class="btn ghost icon sm" data-testid="plot-remove" aria-label="Remove {title}" title="Remove this plot" onclick={() => screen.removePanel(panel.id)}>

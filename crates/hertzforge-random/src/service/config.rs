@@ -14,6 +14,7 @@
 
 use crate::control::{CompositeMode, HinvConfig};
 use hertzforge_breakpoints::BreakpointTable;
+use hertzforge_dsp::level_search;
 use hertzforge_shaker_db::{ArticleGeometry, MovingMass, ShakerRecord};
 use serde::{Deserialize, Serialize};
 
@@ -34,14 +35,14 @@ pub const DEFAULT_OVERLOAD_FRACTION: f64 = 0.9;
 
 /// How close the referenced identification must bring the control response to
 /// its target, dB either side (see [`RandomTestConfig::pretest_reference_db`]).
-pub const PRETEST_LEVEL_TOLERANCE_DB: f64 = 1.0;
+pub const PRETEST_LEVEL_TOLERANCE_DB: f64 = level_search::LEVEL_TOLERANCE_DB;
 
 /// Where the referenced identification's first drive sits against its start
 /// drive ([`RandomTestConfig::pretest_start_vrms`], held to the ceiling), dB.
 /// Nothing is known about the article's gain before the first reading, so the
 /// first drive is this far under the start drive and the search steps up from
 /// it on the gain each step measures.
-pub const PRETEST_FIRST_PROBE_DB: f64 = -40.0;
+pub const PRETEST_FIRST_PROBE_DB: f64 = level_search::FIRST_PROBE_DB;
 
 /// The share of the band's control lines the law's trust gate may hold before
 /// the run's log warns that the run is mostly open loop (more than half).
@@ -76,7 +77,7 @@ pub const TRUST_RELEASE_WINDOWS: u32 = 2;
 /// does not grow with the drive; a misaligned record or a strongly nonlinear
 /// article does, and judged on the coherence alone the search would step the
 /// drive up into a response it cannot see.
-pub const PRETEST_UNCORRELATED_GROWTH_DB: f64 = 6.0;
+pub const PRETEST_UNCORRELATED_GROWTH_DB: f64 = level_search::UNCORRELATED_GROWTH_DB;
 
 /// How far over the drive the TOTAL response predicts for the target a
 /// referenced identification step may go, dB, while no step has yet found the
@@ -85,7 +86,7 @@ pub const PRETEST_UNCORRELATED_GROWTH_DB: f64 = 6.0;
 /// trusted only this far past the total's prediction. On a noisy bench, where
 /// the total is already at or over the target, the walk then climbs this much
 /// a step until the lag is found.
-pub const PRETEST_UNALIGNED_STEP_DB: f64 = 6.0;
+pub const PRETEST_UNALIGNED_STEP_DB: f64 = level_search::UNALIGNED_STEP_DB;
 
 /// The default sysID band-coherence floor: below this the coherence gate
 /// HOLDs and never engages.

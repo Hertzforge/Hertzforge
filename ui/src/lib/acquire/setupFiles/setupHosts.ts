@@ -229,7 +229,7 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 			return randomHost(app.acquire, protocol);
 		case 'sine': {
 			const s = app.sine;
-			return { ...wireHost(module, s, protocol, (c) => fromSineConfig(c as never), (d) => toSineConfig(d, s.sineLaws.find((l) => l.id === d.law.id) ?? null, s.acq.rows)), needs: sweepsNeed };
+			return { ...wireHost(module, s, protocol, (c) => fromSineConfig(c as never), (d) => toSineConfig(d, s.sineLaws.find((l) => l.id === d.law.id) ?? null, s.acq.rows)), suit: suitSine };
 		}
 		case 'mixed': {
 			const s = app.mixed;
@@ -361,6 +361,19 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 		case 'mimo_random':
 			return mimoHost(app, protocol);
 	}
+}
+
+/**
+ * A Sine setup with a seed put in. Levels the seed gives replace an end the draft was saved with; and
+ * a draft's own levels held for seconds say nothing to a sweep it now makes, so they take the usual sweeps.
+ */
+export function suitSine(config: Config): Config {
+	const c = structuredClone(config) as { test?: Config; schedule?: Config };
+	const holds = c.schedule?.holds as object[] | null | undefined;
+	if (!holds || !c.test) return c as Config;
+	delete c.test.end;
+	if (c.test.kind === 'sweep' && holds.some((h) => 'seconds' in h)) delete c.schedule!.holds;
+	return c as Config;
 }
 
 /** A level held for a count of sweeps says nothing in a dwell or a step test: what to give in its place. */

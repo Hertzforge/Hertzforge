@@ -23,6 +23,8 @@
 pub mod config;
 pub mod display;
 pub mod engine;
+mod identify;
+pub use identify::IdentifiedChannel;
 pub mod law_records;
 pub mod report;
 pub mod ring;
@@ -35,29 +37,18 @@ use crate::law::{
 };
 use crate::profile::SineProfile;
 use crate::scheduler::{BidirSweep, DwellRun, LadderPlan, RstdPlan, StepSine};
+use hertzforge_dsp::tracking::BandwidthMode;
+
 use config::{
-    assess_tracking_lag as hertzforge_sine_assess_tracking_lag, CaptureRule, ConfigError, SineMode,
-    SineTestConfig, TrackingLagVerdict,
+    assess_tracking_lag as hertzforge_sine_assess_tracking_lag, suit_tracking, tracking_words,
+    CaptureRule, ConfigError, SineMode, SineTestConfig, TrackingLagVerdict,
 };
 use engine::{
     ColaState, Command, ControlSnapshot, LimitChannelSpec, SchedulerBuild, SineProcessStep,
     StepBuild, StepHandles,
 };
 pub use engine::{LevelUnderStep, RunMode, RAMP_DB_PER_S};
-
-/// The reference the identification level is under, V pk: the run's drive
-/// ceiling. The burst at `level_db` never exceeds `ceiling * 10^(level_db/20)`, so
-/// it is never over the ceiling.
-///
-/// Until 2026-12-04 the reference was always 0.05 V and the log called the level
-/// "under full level", which it was not; that day it became the ceiling with a
-/// 0.05 V cap. Kevin removed the cap on 2026-12-05 ("Tie identification burst to
-/// the ceiling with no cap"): on any setup with a ceiling over 0.05 V the burst is
-/// louder than it was, by the ratio of the two. The configuration validates the
-/// ceiling as positive.
-pub fn sysid_burst_reference_vpk(drive_vpk_ceiling: f64) -> f64 {
-    drive_vpk_ceiling
-}
+pub use identify::{identification_most_s, spec_reference_grms, sysid_burst_frames};
 
 /// How far, in octaves, the burst's band reaches past the identification band on
 /// each side: the filter's skirts are then outside the band the gate and the
@@ -83,11 +74,9 @@ fn identification_band(band: (f64, f64), df: f64) -> (f64, f64) {
 
 /// The identification burst's estimate so far: gain and coherence over the band
 /// from the burst played until now, coarse (its own short blocks, not the final
-/// estimate's resolution), so a person sees the system emerge while the burst
-/// plays instead of waiting minutes for one picture (Kevin, 2026-12-12: "it should
-/// be displaying the data as it comes in for the user to evaluate").
+/// estimate's resolution), so a person sees the system emerge while the burst plays.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SysidPreview {
+pub struct SysidEstimate {
     pub freqs_hz: Vec<f64>,
     /// |H1|, response over drive.
     pub gain: Vec<f64>,
@@ -99,14 +88,31 @@ pub struct SysidPreview {
     pub lag_frames: usize,
 }
 
+/// What the identification has to show while it plays.
+#[derive(Debug, Clone, Copy)]
+pub enum SysidPreview<'a> {
+    /// What every input just read, through the level steps and the burst: interleaved by
+    /// frame in the acquired order, each in its own units.
+    Samples {
+        samples: &'a [f32],
+        n_ch: usize,
+        fs_hz: f64,
+    },
+    /// The burst's estimate so far, about once a second.
+    Estimate(&'a SysidEstimate),
+}
+
 /// Receives each [`SysidPreview`] on the thread playing the burst; it must be
 /// quick (it runs between blocks of the burst).
-pub type SysidPreviewSink = Box<dyn FnMut(&SysidPreview) + Send>;
+pub type SysidPreviewSink = Box<dyn FnMut(SysidPreview<'_>) + Send>;
+
+/// The seconds of samples the identification hands over at a time.
+const PREVIEW_SAMPLES_S: f64 = 0.25;
 
 /// The preview's points across the band, log-spaced.
 const PREVIEW_POINTS: usize = 400;
 
-/// The running estimate behind [`SysidPreview`]: drive and response blocks summed
+/// The running estimate behind [`SysidEstimate`]: drive and response blocks summed
 /// as they arrive, once the lag is measured from the burst's first seconds.
 struct PreviewAcc {
     nfft: usize,
@@ -144,7 +150,7 @@ impl PreviewAcc {
     }
 
     /// Take what has arrived; a preview when a new chunk was summed.
-    fn feed(&mut self, drive: &[f64], resp: &[f64]) -> Option<SysidPreview> {
+    fn feed(&mut self, drive: &[f64], resp: &[f64]) -> Option<SysidEstimate> {
         let have = resp.len();
         if self.lag.is_none() {
             if have < self.probe {
@@ -178,7 +184,7 @@ impl PreviewAcc {
             })
             .collect();
         idx.dedup();
-        Some(SysidPreview {
+        Some(SysidEstimate {
             freqs_hz: idx.iter().map(|&k| k as f64 * df).collect(),
             gain: idx
                 .iter()
@@ -287,13 +293,6 @@ fn taper_burst_ends(drive: &mut [f64], n: usize) {
     }
 }
 
-/// The largest drive the identification burst at `level_db` can play, V pk: that
-/// many dB under [`sysid_burst_reference_vpk`]. The burst is built from this
-/// (`run_sysid`), and the configuration checks it against the drive ceiling, so the
-/// two cannot drift apart.
-pub fn sysid_burst_peak_vpk(level_db: f64, drive_vpk_ceiling: f64) -> f64 {
-    10f64.powf(level_db / 20.0) * sysid_burst_reference_vpk(drive_vpk_ceiling)
-}
 use hertzforge_capture::{
     default_data_root, save_snapshot, CaptureConfig, CaptureSink, Mark, Snapshot,
 };
@@ -429,12 +428,6 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// The resonance sharpness the sysID FRF resolution targets. The config does
-/// not (yet) carry an expected Q, so the sysID sizes its FFT to resolve a peak at
-/// least this sharp (`df <= (f_lo / Q) / 4`), which covers the Q<=50 fixtures.
-/// Making this configurable is a clean future extension; today it is the default.
-const D8_SYSID_Q_TARGET: f64 = 50.0;
-
 /// Errors from a service operation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceError {
@@ -449,6 +442,27 @@ pub enum ServiceError {
     /// A level move refused because the drive it needs is under one step of
     /// the output; the run stays at its level (decided by Kevin, 2026-12-05).
     LevelUnderStep(LevelUnderStep),
+    /// The identification could not bring the control response to its level under the
+    /// drive ceiling, or the response did not settle onto it. Nothing was driven over the
+    /// ceiling; the run never reached test level, and the station is parked.
+    SysIdLevelUnreachable {
+        /// The level asked for, dB against the test's own.
+        level_db: f64,
+        /// The response the level asks for, g rms in the band.
+        target_rms: f64,
+        /// The response at the last drive tried, as the level is judged, g rms.
+        reached_rms: f64,
+        /// The part of it the drive did not explain, g rms.
+        noise_rms: f64,
+        /// The last drive tried, V rms.
+        drive_vrms: f64,
+        /// The largest drive the noise may play at without a sample over the drive ceiling,
+        /// V rms, and that ceiling, V pk.
+        ceiling_vrms: f64,
+        ceiling_vpk: f64,
+        /// Drives tried.
+        probes: usize,
+    },
 }
 
 impl std::fmt::Display for ServiceError {
@@ -459,6 +473,45 @@ impl std::fmt::Display for ServiceError {
             ServiceError::Plant(s) => write!(f, "station error: {s}"),
             ServiceError::Io(s) => write!(f, "io error: {s}"),
             ServiceError::LevelUnderStep(r) => write!(f, "{}", level_under_step_words(r)),
+            ServiceError::SysIdLevelUnreachable {
+                level_db,
+                target_rms,
+                reached_rms,
+                noise_rms,
+                drive_vrms,
+                ceiling_vrms,
+                ceiling_vpk,
+                probes,
+            } => {
+                let (below, g) = (-level_db, identify::sig3);
+                if *drive_vrms >= *ceiling_vrms * (1.0 - 1e-9) && reached_rms < target_rms {
+                    write!(
+                        f,
+                        "the identification could not reach its level: at the {ceiling_vpk} V \
+                         drive ceiling ({} rms of noise) the control response correlated with the \
+                         drive was {} g rms, short of the {} g rms that {below:.1} dB under the \
+                         test asks for, with {} g rms of noise the drive does not explain. Raise \
+                         the drive ceiling or lower the identification level, or check the drive \
+                         and the sensor",
+                        volts3(*ceiling_vrms),
+                        g(*reached_rms),
+                        g(*target_rms),
+                        g(*noise_rms)
+                    )
+                } else {
+                    write!(
+                        f,
+                        "the identification did not settle on its level: after {probes} drives the \
+                         control response correlated with the drive was {} g rms at {} rms, against \
+                         the {} g rms that {below:.1} dB under the test asks for, with {} g rms of \
+                         noise the drive does not explain. Check the drive and the sensor",
+                        g(*reached_rms),
+                        volts3(*drive_vrms),
+                        g(*target_rms),
+                        g(*noise_rms)
+                    )
+                }
+            }
         }
     }
 }
@@ -673,8 +726,15 @@ pub struct SineService {
     /// Where the identification burst's running estimate goes while it plays
     /// ([`SineService::set_sysid_preview`]); `None` when nobody watches.
     sysid_preview: Option<SysidPreviewSink>,
+    /// Every input's samples through the burst, one list each, until they are read into
+    /// [`Self::identified`].
+    burst_inputs: Vec<Vec<f32>>,
+    /// What each input gave through the burst.
+    identified: Vec<IdentifiedChannel>,
     /// The drive->response pipeline lag the sysID measured, in frames.
     sysid_lag_frames: usize,
+    /// The tracking filter in use: the config's, or wider where the sweep needs it.
+    tracking_bw: BandwidthMode,
     /// The fraction of the sysID grid inside the run band the feedforward
     /// trusts; computed once, at sysID.
     ident_trusted_frac: f64,
@@ -891,6 +951,7 @@ impl SineService {
         };
 
         Ok(SineService {
+            tracking_bw: cfg.tracking_bw,
             cfg,
             table,
             sample_rate_hz,
@@ -935,6 +996,8 @@ impl SineService {
             leadin_frames: 0,
             sysid_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sysid_preview: None,
+            burst_inputs: Vec::new(),
+            identified: Vec::new(),
             sysid_lag_frames: 0,
             ident_trusted_frac: 0.0,
             gate_passed: None,
@@ -1315,7 +1378,7 @@ impl SineService {
             .table_db
             .iter()
             .copied()
-            .chain(std::iter::once(cfg.ladder.start_db))
+            .chain([cfg.ladder.start_db, cfg.first_level_db()])
             .fold(cfg.ladder.start_db, f64::max);
         let max_rung_scale = 10f64.powf(max_rung_db / 20.0);
         let scale = max_rung_scale * watchdog_accel_headroom(station);
@@ -1601,7 +1664,7 @@ impl SineService {
             .handles
             .as_ref()
             .map(|h| h.status.read().level_db)
-            .unwrap_or(self.cfg.ladder.start_db);
+            .unwrap_or(self.cfg.first_level_db());
         let mut ramp_from_s = None;
         let (grid_hz, visited, sweep, history_t_s, history) = match self.handles.as_ref() {
             Some(h) => {
@@ -2065,11 +2128,12 @@ impl SineService {
     /// them is wrong if this has not run: the sysID FFT sizing, the burst length,
     /// the FRF bin spacing, the coherence band indices, the step's `fs_hz`, the
     /// settle-window arithmetic, the capture rate, and the control-tick bound below.
-    /// Run the sweep-rate-vs-tracking-bandwidth check and act on its verdict.
+    /// Set the tracking filter to suit the sweep, then run the sweep-rate-vs-
+    /// tracking-bandwidth check on it and act on the verdict.
     /// `provenance` says where the lag number came from, because a refusal that
     /// does not is unarguable-with.
     ///
-    /// # Why this is a REFUSAL and not just a warning
+    /// # Why a sweep no filter can follow is a REFUSAL and not just a warning
     ///
     /// A demodulator that cannot keep up with the sweep does not fail loudly. It
     /// under-reads, the servo closes on the under-read and overdrives the true
@@ -2109,17 +2173,26 @@ impl SineService {
     ) -> Result<(), ServiceError> {
         // Use the LIVE band, which `adopt_configured_rate` may have clamped to
         // Nyquist, rather than the config's original one.
-        let verdict = match &self.cfg.mode {
-            SineMode::Sweep(c) => hertzforge_sine_assess_tracking_lag(
-                self.band,
-                c.rate,
-                self.cfg.tracking_bw,
-                lag_frames,
-                fs_hz,
-            ),
+        let (band, rate) = match &self.cfg.mode {
+            SineMode::Sweep(c) => (self.band, c.rate),
             _ => return Ok(()),
         };
-        match verdict {
+        // The filter suits itself to the sweep. What is judged below is the widest
+        // filter there is, so it warns or refuses only of a sweep no filter follows.
+        let suited = suit_tracking(band, rate, self.tracking_bw, lag_frames, fs_hz);
+        if suited != self.tracking_bw {
+            self.log.push(EventKind::Note {
+                text: format!(
+                    "the tracking filter set itself to {}, from {}, to follow the sweep over a \
+                     {:.1} ms delay ({provenance})",
+                    tracking_words(suited),
+                    tracking_words(self.tracking_bw),
+                    lag_frames as f64 / fs_hz * 1e3,
+                ),
+            });
+            self.tracking_bw = suited;
+        }
+        match hertzforge_sine_assess_tracking_lag(band, rate, self.tracking_bw, lag_frames, fs_hz) {
             TrackingLagVerdict::Ok { .. } => Ok(()),
             TrackingLagVerdict::Advisory { message, .. } => {
                 self.log.push(EventKind::Note {
@@ -2131,6 +2204,12 @@ impl SineService {
                 ConfigError::BadConfig(format!("{message} (lag {provenance})")),
             )),
         }
+    }
+
+    /// The tracking filter the run reads with: the setup's, or wider where the
+    /// sweep needed it ([`suit_tracking`]).
+    pub fn tracking_bw(&self) -> BandwidthMode {
+        self.tracking_bw
     }
 
     fn adopt_configured_rate(
@@ -2215,8 +2294,14 @@ impl SineService {
         // a floor: it cannot see device FIFO depth, so it will pass a config the
         // measured lag later refuses. That is the right asymmetry - refusing
         // early is free, and the authoritative pass runs after sysID measures the
-        // real lag (`check_tracking_lag` at the sysID alignment).
-        self.check_tracking_lag(lag_estimate_frames, fs, "estimated from the engage lead-in")?;
+        // real lag (`check_tracking_lag` at the sysID alignment). Each arm starts
+        // from the setup's own filter.
+        self.tracking_bw = self.cfg.tracking_bw;
+        self.check_tracking_lag(
+            lag_estimate_frames,
+            fs,
+            "estimated, before the identification",
+        )?;
 
         // THE CONTROL-TICK BOUND, RESTATED IN THE UNITS THE PUMP USES, and
         // STATION-SPLIT for the same reason `default_block_frames`,
@@ -2319,6 +2404,9 @@ impl SineService {
     /// channel) to build the feedforward table + trust mask + FRF display, and
     /// the band coherence. Transitions `SysId -> CoherenceGate`. `pretest_frames`
     /// is the burst length (>= a few nfft; the service picks a default if 0).
+    ///
+    /// The level is the test's own plus `sysid_level_db`: short steps find the drive for it
+    /// before the burst plays, and both are held under the drive ceiling (`identify`).
     pub fn run_sysid(&mut self, pretest_frames: usize) -> Result<(), ServiceError> {
         if !matches!(self.state, RunState::SysId) {
             return Err(ServiceError::BadState(format!(
@@ -2327,101 +2415,10 @@ impl SineService {
             )));
         }
         let fs = self.sample_rate_hz;
-        // The sysID FRF must RESOLVE the sharpest resonance in band or the
-        // feedforward under-predicts the drive cut at the peak and the +-1 dB accuracy
-        // bar fails (the old 4096-point FRF gave df ~= 4 Hz at 16 kHz, but a Q=50
-        // peak at 250 Hz is only f/Q ~= 5 Hz wide, so ~1 bin spanned the peak -
-        // far too coarse). Choose nfft so several bins span the narrowest expected
-        // peak: target df <= (f_lo / Q_target) / 4, i.e. at least ~4 bins across a
-        // peak of bandwidth f/Q at the low band edge (the worst case, since the
-        // fractional bandwidth f/Q/f = 1/Q is constant but the absolute width
-        // shrinks with f). Floor at 16384 (~1 Hz bins at 16 kHz) so the default
-        // is always fine for the Q<=50 fixtures even without an explicit Q hint.
-        let q_target = D8_SYSID_Q_TARGET;
-        let f_lo = self.band.0.max(1.0);
-        let target_df = (f_lo / q_target / 4.0).max(0.05);
-        let mut nfft = 16_384usize;
-        while (fs / nfft as f64) > target_df && nfft < 1 << 20 {
-            nfft *= 2;
-        }
-        // Lengthen the burst with the FFT size so the averaged FRF has enough
-        // segments to keep the coherence + |H| estimate low-variance at the fine
-        // resolution (n >= nfft * 8).
-        let n = pretest_frames.max(nfft * 8);
-        // The burst: band-limited noise on the identification band, its level in dB
-        // under the drive ceiling (`sysid_burst`).
-        let peak = sysid_burst_peak_vpk(self.cfg.sysid_level_db, self.cfg.drive_vpk_ceiling);
+        // The level steps and the burst, each played from rest to rest: the FRF, the gate and
+        // the operator's look at the numbers all find the device parked with the drive at zero.
         let (burst_lo, burst_hi) = sysid_burst_band(self.band, fs);
-        let drive = sysid_burst(n, self.sysid_seed, self.band, fs, peak);
-        self.log.push(EventKind::Note {
-            text: format!(
-                "identification burst: noise band-limited to {burst_lo:.1} to {burst_hi:.1} Hz, \
-                 {} s, peak {} pk ({} dB under the {} V drive ceiling)",
-                (n as f64 / fs * 10.0).round() / 10.0,
-                volts3(peak),
-                self.cfg.sysid_level_db,
-                self.cfg.drive_vpk_ceiling
-            ),
-        });
-
-        // Drive the plant burst through the backend and record the control
-        // channel's response, one frame per write (frames_per_tick = 1 shape).
-        // The device starts here, with the burst ready to follow its prefill.
-        self.start_device()?;
-        let response = self.drive_burst(&drive)?;
-
-        // PARK THE DEVICE BEFORE THE GATE COMPUTE.
-        //
-        // What follows this line is a full FRF over up to 262 144 bins plus a
-        // feedforward-table build, and until now the AO ran through all of it -
-        // live, at the sysID level, with nothing watching it and no control loop
-        // to answer for it. If the gate then HELD, the device stayed there
-        // indefinitely: `CoherenceHold` has no release path, so "parked" meant a
-        // pin driving noise until someone rebuilt the service. The engage that
-        // follows a PASS is a cold start either way (the step has not been built
-        // yet), so there is nothing to preserve by leaving it running.
-        self.park_after_sysid()?;
-
-        // ALIGN drive and response by the pipeline lag - MEASURED, not derived.
-        //
-        // On a hardware station the response trails the drive by the output
-        // lookahead, the device group delay, AND device/USB FIFO depths no caps
-        // field reports. H and coherence correlate the two SIGNALS, so without the
-        // shift every nfft window pairs the drive with a DIFFERENT slice of the
-        // response, and in-band coherence on a perfectly coherent jumpered wire
-        // reads far below 1. Random measured 0.04 on this exact plant before its
-        // xcorr port and TWR the identical failure at 0.010; Sine's
-        // un-ported ceiling on the chassis was 0.990, which passed a 0.5 floor and
-        // looked fine.
-        //
-        // A peak that is not decisively above the correlation floor leaves the
-        // alignment OFF: a wrong confident shift would MANUFACTURE coherence where
-        // there is none, and refusing exactly that run is the gate's whole job.
-        // The Sim plant peaks at lag 0 and the shift is a no-op, which is why
-        // every Sim gate passed while the hardware one held.
-        let (drive, response) = {
-            let lead = self.held_lead().min(response.len());
-            let (lag, peak_r, searched, diag) =
-                measured_pipeline_lag(&drive, &response[lead..], fs);
-            let lag = if diag.applied { lead + lag } else { lag };
-            self.sysid_lag_frames = lag;
-            self.log.push(EventKind::Note {
-                text: format!(
-                    "sysID align: record {} samples, nfft {nfft}, lag {lag} frames, peak \
-                     {peak_r:.3}, searched {searched} lags; {diag}",
-                    drive.len()
-                ),
-            });
-            if lag > 0 && lag < response.len() {
-                let mut resp = response;
-                resp.drain(..lag);
-                let mut d = drive;
-                d.truncate(resp.len());
-                (d, resp)
-            } else {
-                (drive, response)
-            }
-        };
+        let identify::Identified { est, nfft } = self.identify(pretest_frames)?;
 
         // THE AUTHORITATIVE SWEEP-RATE vs TRACKING-BANDWIDTH GATE.
         //
@@ -2429,19 +2426,18 @@ impl SineService {
         // device's reported group delay) which cannot see FIFO depth and is
         // therefore a floor. THIS lag is the one the FRF path just measured by
         // cross-correlating drive against response - the same number the FRF
-        // alignment above trusts enough to shift a whole record by, so it is the
+        // alignment trusts enough to shift a whole record by, so it is the
         // number the tracking check has to use too. Placed here, before the
         // coherence gate and long before engage, with the device already parked
         // by `park_after_sysid`: a refusal leaves nothing energized.
-        self.check_tracking_lag(self.sysid_lag_frames, fs, "MEASURED by sysID")?;
+        self.check_tracking_lag(self.sysid_lag_frames, fs, "measured by the identification")?;
 
         // The estimate is H1, `Gxy/Gxx`: response noise averages out of the cross
         // spectrum, where `sqrt(Gyy/Gxx)` reads high by 1/sqrt(coherence) and would
         // seed the feedforward drive that much low on every trusted line where the
         // response SNR is poor. The drive is the commanded signal, so there is no
         // input noise to bias H1 low.
-        let (h_full, coh_full) =
-            hertzforge_dsp::frf::h_estimate_h1_with_coherence(&drive, &response, fs, nfft);
+        let (h_full, coh_full) = (&est.h, est.coherence());
         let df = fs / nfft as f64;
         // DROP the DC bin (k = 0): its frequency is 0 Hz, and the feedforward
         // builder (`FeedforwardTable::from_sysid`) REQUIRES a strictly-positive
@@ -2499,7 +2495,7 @@ impl SineService {
             &freqs,
             &h_ff,
             &coh_ff,
-            |f| profile.target_accel_g_pk(f),
+            |f| identify::target_at_line(&profile, f, df),
             self.cfg.feedforward,
         )
         .ok();
@@ -2735,10 +2731,16 @@ impl SineService {
     /// The handle is an `Arc` so a caller can take it BEFORE locking the service
     /// and set it from another thread while `run_sysid` holds the lock. Without
     /// that, a Stop during sysID cannot be seen until the whole burst finishes -
-    /// which at `t ~= 1600 / f_lo` seconds is 27 s at 60 Hz and 80 s at 20 Hz,
-    /// with the AO live at the sysID level throughout.
+    /// 30 s from a 20 Hz band edge, on top of its level steps - with the AO live at
+    /// the sysID level throughout.
     pub fn sysid_cancel_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.sysid_cancel.clone()
+    }
+
+    /// What each input gave through the identification's burst, in table order; empty before
+    /// there is one. Only the operator's review reads it: the loop is built on [`Self::frf`].
+    pub fn identified_channels(&self) -> &[IdentifiedChannel] {
+        &self.identified
     }
 
     /// The pipeline lag the sysID measured, in frames (0 = no decisive peak, so
@@ -2750,14 +2752,12 @@ impl SineService {
     /// Drive a burst of drive samples through the persistent backend and return
     /// the control channel's response, one plant frame per drive sample (the
     /// frames_per_tick = 1 shape: every drive value reaches the plant).
-    fn drive_burst(&mut self, drive: &[f64]) -> Result<Vec<f64>, ServiceError> {
+    fn drive_burst(&mut self, drive: &[f64], show: bool) -> Result<Vec<f64>, ServiceError> {
         let n_in = self.n_input_slots().max(1);
         let fs = self.sample_rate_hz();
         let band = self.band;
         let lead = self.held_lead();
-        let mut acc = self
-            .sysid_preview
-            .is_some()
+        let mut acc = (show && self.sysid_preview.is_some())
             .then(|| PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0, lead));
         let backend = self
             .backend
@@ -2765,6 +2765,10 @@ impl SineService {
             .ok_or_else(|| ServiceError::BadState("not armed".into()))?;
         let ctrl_slot = self.control_slots.first().copied().unwrap_or(0);
         let sink = &mut self.sysid_preview;
+        // A simulated station hands over one frame at a time; the plots take a quarter second,
+        // and the last of a play with what is left of it.
+        let at_once = ((PREVIEW_SAMPLES_S * fs) as usize).max(1) * n_in;
+        let mut shown: Vec<f32> = Vec::new();
 
         // BLOCK-WISE, through the shared delivery helper. This loop used to
         // write ONE frame and read ONE frame per sample, and said so:
@@ -2773,8 +2777,8 @@ impl SineService {
         //
         // On a driver-paced device it cannot keep up. The device produces a
         // frame every 19.5 us at 51.2 kHz while a single-frame DAQmx write+read
-        // round trip costs several times that, so across a sysID burst (n =
-        // nfft * 8, which is ~2 M samples at the resolution the +-1 dB bar needs)
+        // round trip costs several times that, so across a sysID burst (1.5 M
+        // samples from 20 Hz)
         // the reader falls behind the acquisition. MEASURED on the real
         // cDAQ-9178 2026-07-30: the burst either dies at -200279 ("not able to
         // keep up with the hardware acquisition") or limps through with drive
@@ -2812,10 +2816,14 @@ impl SineService {
         let mut scratch = vec![0.0f32; block * n_in];
         let play = hertzforge_hal::BlockPlay::new(block);
         let mut out = Vec::with_capacity(drive.len());
+        let inputs = &mut self.burst_inputs;
+        if show {
+            *inputs = vec![Vec::with_capacity(drive.len()); n_in];
+        }
         // THE CANCELLATION FLAG (the same seam the Shock module uses). Read once per
         // block-loop iteration, so a Stop or an Abort raised while the burst is
-        // playing takes effect within ONE BLOCK instead of waiting out
-        // `t ~= 1600 / f_lo` seconds - 27 s at a 60 Hz band edge, 80 s at 20 Hz, with
+        // playing takes effect within ONE BLOCK instead of waiting out the rest of it,
+        // up to 30 s from a 20 Hz band edge, with
         // the AO live at the sysID level the whole time and no control loop watching
         // it. That window was the longest unanswerable stop in the module.
         // NOT cleared here. `arm_inner` owns that, and the comment there says why:
@@ -2823,7 +2831,7 @@ impl SineService {
         // request raised between the arm and its first instruction, which is exactly
         // the window a controller's Stop lands in.
         let cancel = self.sysid_cancel.clone();
-        hertzforge_hal::play_block_wise(
+        let played = hertzforge_hal::play_block_wise(
             backend.as_mut(),
             &drive_f32,
             out_ch,
@@ -2839,14 +2847,34 @@ impl SineService {
                 for f in 0..n {
                     out.push(frames[f * n_in + ctrl_slot] as f64);
                 }
-                if let (Some(a), Some(k)) = (acc.as_mut(), sink.as_mut()) {
-                    if let Some(p) = a.feed(drive, &out) {
-                        k(&p);
+                if show {
+                    for (slot, kept) in inputs.iter_mut().enumerate() {
+                        kept.extend(frames[..n * n_in].iter().skip(slot).step_by(n_in));
                     }
                 }
+                let Some(k) = sink.as_mut() else { return };
+                shown.extend_from_slice(&frames[..n * n_in]);
+                if shown.len() >= at_once && (drive.len() - out.len()) * n_in >= at_once {
+                    k(SysidPreview::Samples {
+                        samples: &shown,
+                        n_ch: n_in,
+                        fs_hz: fs,
+                    });
+                    shown.clear();
+                }
+                if let Some(p) = acc.as_mut().and_then(|a| a.feed(drive, &out)) {
+                    k(SysidPreview::Estimate(&p));
+                }
             },
-        )
-        .map_err(|e| match e {
+        );
+        if let (Some(k), false) = (sink.as_mut(), shown.is_empty()) {
+            k(SysidPreview::Samples {
+                samples: &shown,
+                n_ch: n_in,
+                fs_hz: fs,
+            });
+        }
+        played.map_err(|e| match e {
             // A CANCELLED burst is not a plant fault, and the accounting has to be
             // honest about what the device will still play: `frames_committed` is
             // what it ACCEPTED, and everything between `frames_done` and that is
@@ -2955,9 +2983,9 @@ impl SineService {
         }
     }
 
-    /// Watch the identification burst while it plays: `sink` is given a running
-    /// gain and coherence estimate about once a second ([`SysidPreview`]). The
-    /// final identification is computed as before, from the whole burst.
+    /// Watch the identification while it plays: `sink` is given every input's samples, and
+    /// during the burst a running gain and coherence about once a second ([`SysidPreview`]).
+    /// The final identification is computed from the whole burst.
     pub fn set_sysid_preview(&mut self, sink: SysidPreviewSink) {
         self.sysid_preview = Some(sink);
     }
@@ -3075,7 +3103,7 @@ impl SineService {
         self.prefill_engage_leadin()?;
         self.unpark_for_engage()?;
         // Record the start level in the history.
-        let level = self.cfg.ladder.start_db;
+        let level = self.cfg.first_level_db();
         self.level_history.push(LevelHistoryEntry {
             level_db: level,
             auto: true,
@@ -3120,9 +3148,11 @@ impl SineService {
             ),
             None => Default::default(),
         };
+        // The grid starts one step above 0 Hz.
+        let df = freqs.first().copied().unwrap_or(0.0);
         let target: Vec<f64> = freqs
             .iter()
-            .map(|&f| self.cfg.profile.target_accel_g_pk(f).unwrap_or(0.0))
+            .map(|&f| identify::target_at_line(&self.cfg.profile, f, df).unwrap_or(0.0))
             .collect();
         let call_budget_s = self
             .cfg
@@ -3171,7 +3201,7 @@ impl SineService {
         let law = factory.build(&setup)?;
         let guards = self.cfg.law_guards.clone();
         let clock = self.law_clock.clone();
-        let start_db = self.cfg.ladder.start_db;
+        let start_db = self.cfg.first_level_db();
         let step = self
             .step
             .as_mut()
@@ -3192,7 +3222,7 @@ impl SineService {
                 consecutive: 1,
             },
             at_freq_hz: self.start_freq(),
-            at_level_db: self.cfg.ladder.start_db,
+            at_level_db: self.cfg.first_level_db(),
             at_tick: 0,
             drive_ceiling_vpk: None,
             drive_vpk_under_step: None,
@@ -3438,10 +3468,15 @@ impl SineService {
         // The scheduler, from the mode.
         let scheduler = self.build_scheduler()?;
         let ladder = LadderPlan::new(self.cfg.ladder.clone())
+            .and_then(|l| l.with_holds(self.cfg.schedule.holds.clone()))
+            .and_then(|l| match &self.cfg.mode {
+                SineMode::Rstd(c) => l.with_search_level(c.level_db),
+                _ => Ok(l),
+            })
             .map_err(|e| ServiceError::Config(ConfigError::BadConfig(e.to_string())))?;
 
         let start_f = self.start_freq();
-        let start_scale = 10f64.powf(self.cfg.ladder.start_db / 20.0) * self.seed_drive_scale();
+        let start_scale = 10f64.powf(self.cfg.first_level_db() / 20.0) * self.seed_drive_scale();
 
         let cola = ColaState {
             enabled: self.cfg.cola.enabled,
@@ -3449,6 +3484,7 @@ impl SineService {
             waveform: self.cfg.cola.waveform,
         };
         let (max_v, max_d) = self.kinematic_bounds();
+        let tracking_lag_frames = self.sysid_lag_frames + self.held_reserve();
         let build = StepBuild {
             fs_hz: fs,
             control_tick_frames: self.cfg.control_tick_frames,
@@ -3458,7 +3494,7 @@ impl SineService {
             control_slots: self.control_slots.clone(),
             control_weights: self.cfg.control.weights(),
             composite_mode: self.cfg.control.mode,
-            tracking_bw: self.cfg.tracking_bw,
+            tracking_bw: self.tracking_bw,
             servo,
             blend,
             feedforward: self.feedforward.clone(),
@@ -3479,7 +3515,7 @@ impl SineService {
             // servo-fault abort - not the servo's silent internal freeze - owns
             // the fault decision. See `fault_fraction_effective` for the pairing.
             fault_fraction: self.cfg.service_fault_fraction(),
-            settle_ticks: self.settle_ticks(),
+            settle_ticks: self.settle_ticks(tracking_lag_frames),
             scalar_abort_debounce: 3,
             start_f_hz: start_f,
             start_level_scale: start_scale,
@@ -3489,7 +3525,7 @@ impl SineService {
             // HERTZFORGE-SIM (the Sim plant peaks at lag 0, which is why the FRF
             // alignment is a no-op there), so every Sim fixture runs the exact
             // pre-fix arithmetic and this is a hardware-only behaviour change.
-            tracking_lag_frames: self.sysid_lag_frames + self.held_reserve(),
+            tracking_lag_frames,
             ring_blocks: self.ring_blocks(),
             block_frames: self
                 .configured
@@ -3498,6 +3534,9 @@ impl SineService {
                 .max(1),
         };
         let (mut step, handles) = SineProcessStep::new(build);
+        if self.cfg.schedule.ends_run {
+            step.end_with_levels();
+        }
         if let Some(obs) = self.tick_observer.take() {
             step.observe_ticks(obs);
         }
@@ -3535,7 +3574,11 @@ impl SineService {
                 let mut c = *c;
                 c.band = band;
                 c.start_hz = crate::scheduler::clamp_to_band(c.start_hz, band);
-                SchedulerBuild::Sweep(BidirSweep::new(c).map_err(bad)?)
+                SchedulerBuild::Sweep(
+                    BidirSweep::new(c)
+                        .map_err(bad)?
+                        .with_path(self.cfg.schedule.path),
+                )
             }
             SineMode::Dwell(p) => {
                 let mut p = *p;
@@ -3568,17 +3611,43 @@ impl SineService {
         crate::scheduler::clamp_to_band(f, self.band)
     }
 
-    /// The seed drive scale from the feedforward table at the start frequency (so
-    /// the loop starts near the plant-inverse prediction), falling back to a
-    /// small default when untrusted.
-    fn seed_drive_scale(&self) -> f64 {
+    /// The seed drive scale at the start frequency, so the loop starts near the plant-inverse
+    /// prediction. Where the identification is not trusted at the start frequency itself, the
+    /// nearest lines it is trusted at stand in, the one that asks for LESS drive
+    /// ([`FeedforwardTable::nearest`]); with none of those near, a fixed figure. The log says
+    /// which, whenever it is not the prediction.
+    fn seed_drive_scale(&mut self) -> f64 {
+        /// The start drive at full level when nothing near the start frequency is known, V pk.
+        const UNKNOWN_START_V: f64 = 0.05;
         let f = self.start_freq();
-        if let Some(ff) = self.feedforward.as_ref() {
-            if let Some(db) = ff.ff_db(f) {
-                return 10f64.powf(db / 20.0).clamp(1e-4, 1e4);
-            }
+        let scale = |db: f64| 10f64.powf(db / 20.0).clamp(1e-4, 1e4);
+        let (ahead, near) = match self.feedforward.as_ref() {
+            Some(ff) => (ff.ff_db(f), ff.nearest(f)),
+            None => (None, None),
+        };
+        if let Some(db) = ahead {
+            return scale(db);
         }
-        0.05
+        let (v, from) = match near {
+            Some((hz, db)) => (
+                scale(db),
+                format!("is taken from the nearest frequency it is, {hz:.2} Hz"),
+            ),
+            None => (
+                UNKNOWN_START_V,
+                "is a fixed figure, not a prediction: no frequency near it is trusted either"
+                    .to_string(),
+            ),
+        };
+        let start_v = v * 10f64.powf(self.cfg.first_level_db() / 20.0);
+        self.log.push(EventKind::Note {
+            text: format!(
+                "the identification is not trusted at the start frequency, {f:.2} Hz, so the \
+                 first drive {from}: {} pk at the start level",
+                volts3(start_v)
+            ),
+        });
+        v
     }
 
     /// The level-settle window in control ticks: enough for the startup ramp to
@@ -3587,16 +3656,22 @@ impl SineService {
     /// the compression `max_rate` dB/s and may need ~20 dB from the seed, so
     /// ~1 s of settle; converted to ticks via the control-tick period. Bounded so
     /// a very short test does not spend its whole life settling.
-    fn settle_ticks(&self) -> u32 {
+    ///
+    /// The drive-to-response delay `lag_frames` is on top: nothing the law does is read until
+    /// it has passed, so without it the bands judged the response to the drive before the
+    /// correction (a 1.1 s station aborted at 2.3 s on the first drive's response, its first
+    /// correction still 0.4 s from arriving). Every site that re-opens the window opens this
+    /// one; the engage's own has the delay once more, which the engine adds, because the law
+    /// waits a delay before its first correction and that is heard a delay later.
+    /// The drive ceiling, the drive abort and the raw-ring watchdog are not suspended by it.
+    fn settle_ticks(&self, lag_frames: usize) -> u32 {
         let (_, max_rate) = self.cfg.compression.gains();
-        let tick_dt = self.cfg.control_tick_frames as f64 / self.sample_rate_hz;
-        // Time to ramp the full startup gap at max_rate, plus a tracking-filter
-        // settle margin. The startup drive can sit ~40 dB below the level that
-        // puts the response on target (the seed is deliberately conservative), so
-        // budget the full 40 dB climb so the protections do not arm mid-ramp.
-        let ramp_s = 40.0 / max_rate.max(1.0);
-        let settle_s = ramp_s + 0.3;
-        ((settle_s / tick_dt.max(1e-9)).ceil() as u32).clamp(4, 20_000)
+        settle_window_ticks(
+            max_rate,
+            self.cfg.control_tick_frames,
+            self.sample_rate_hz,
+            lag_frames,
+        )
     }
 
     /// The kinematic monitor bounds from the shaker record (velocity in/s, pk-pk
@@ -5083,6 +5158,7 @@ impl SineService {
             trip: self.trip.clone(),
             t_s: s.t_s,
             held: s.held,
+            returning: s.returning,
             direction: s.direction,
             sweep_rate_hz_per_s: s.sweep_rate_hz_per_s,
             sweep_rate_oct_per_min: s.sweep_rate_oct_per_min,
@@ -5186,6 +5262,8 @@ impl SineService {
 
     fn progress_of(&self, s: &ControlSnapshot) -> Option<f64> {
         match &self.cfg.mode {
+            // The schedule ends the run, and the sweep has no end of its own.
+            _ if self.cfg.schedule.ends_run => None,
             SineMode::Sweep(c) => match c.target {
                 crate::scheduler::SweepTarget::Sweeps(n)
                 | crate::scheduler::SweepTarget::WhicheverFirst { sweeps: n, .. } => {
@@ -5499,6 +5577,49 @@ fn volts3(v: f64) -> String {
         format!("{:.*} {unit}", d as usize, x)
     } else {
         format!("{:.0} {unit}", x)
+    }
+}
+
+/// [`SineService::settle_ticks`] from its numbers: the climb, held to 4..20 000 ticks, and the
+/// whole ticks of the delay on top of it.
+fn settle_window_ticks(
+    max_rate_db_per_s: f64,
+    tick_frames: usize,
+    fs_hz: f64,
+    lag_frames: usize,
+) -> u32 {
+    let tick_dt = tick_frames as f64 / fs_hz;
+    // Time to ramp the full startup gap at max_rate, plus a tracking-filter
+    // settle margin. The startup drive can sit ~40 dB below the level that
+    // puts the response on target (the seed is deliberately conservative), so
+    // budget the full 40 dB climb so the protections do not arm mid-ramp.
+    let ramp_s = 40.0 / max_rate_db_per_s.max(1.0);
+    let settle_s = ramp_s + 0.3;
+    let lag = (lag_frames / tick_frames.max(1)) as u32;
+    ((settle_s / tick_dt.max(1e-9)).ceil() as u32).clamp(4, 20_000) + lag
+}
+
+#[cfg(test)]
+mod settle_window_tests {
+    use super::settle_window_ticks;
+
+    /// With no delay the window is the climb alone, 2.3 s on the slow preset and 0.97 s on the
+    /// fast one; a delay is added to it once.
+    #[test]
+    fn the_delay_is_added_once_and_nothing_without_one() {
+        for (max_rate, base) in [(20.0, 230), (60.0, 97)] {
+            assert_eq!(settle_window_ticks(max_rate, 160, 16_000.0, 0), base);
+            // less than a tick is none
+            assert_eq!(settle_window_ticks(max_rate, 160, 16_000.0, 159), base);
+            assert_eq!(
+                settle_window_ticks(max_rate, 160, 16_000.0, 1_600),
+                base + 10
+            );
+            assert_eq!(
+                settle_window_ticks(max_rate, 160, 16_000.0, 17_600),
+                base + 110
+            );
+        }
     }
 }
 

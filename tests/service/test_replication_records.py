@@ -35,8 +35,8 @@ def severity(p, specification=None):
             for each in open_findings(p, record, environment, event, specification)}
 
 
-@pytest.mark.parametrize('kind, expected', [('random', 'blocks'), ('replication', 'note')])
-def test_high_kurtosis_does_not_block_a_record_that_is_replayed(kind, expected):
+@pytest.mark.parametrize('kind, expected', [('random', 'look'), ('replication', 'note')])
+def test_high_kurtosis_is_no_caution_of_a_record_that_is_replayed(kind, expected):
     p = life({'Flight': peaky()}, kind=kind)
     run(p, 'project.screen_data', source='Flight', derivation='Record')
     assert severity(p)['kurtosis'] == expected

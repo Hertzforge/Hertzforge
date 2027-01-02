@@ -134,7 +134,11 @@ async fn run_to_end(c: &mut Client, config: Value) -> (Value, PathBuf) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_srs_run_leaves_a_complete_self_describing_folder() {
     let schema = Schema::load();
-    let addr = serve(Service::with_options(real(0.0))).await;
+    // With no clock the identification's steps come faster than the disk: buffers for
+    // the whole run.
+    let mut o = real(0.0);
+    o.record.stream_buffer_s = 120.0;
+    let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
     let (end, folder) = run_to_end(&mut c, config(0.05)).await;
     schema.assert_valid(&end, Some("srsState"));
@@ -227,23 +231,28 @@ async fn an_srs_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(last["data"]["outcome"], "completed", "{last}");
 
     // 8. the data: every enabled input and the drive, one shot each for the
-    // identification and every pulse
+    // steps to the identification's level, the identification and every pulse
     let record_len = end["grid"]["record_len"].as_u64().unwrap();
     for (name, width) in [("inputs", 2usize), ("drives", 1)] {
         let side = read_json(&folder.join(format!("streams/{name}/stream.json")));
         assert_eq!(side["complete"], true, "{side}");
         assert_eq!(side["channels"].as_array().unwrap().len(), width);
         let shots = side["shots"].as_array().unwrap();
-        assert_eq!(shots.len(), 4, "{side}");
-        assert_eq!(shots[0]["what"], "identification");
-        assert!(shots[0]["frames"].as_u64().unwrap() > 0, "{side}");
+        let steps = shots
+            .iter()
+            .take_while(|s| s["what"] == "identification_level")
+            .count();
+        assert!(steps > 0, "{side}");
+        assert_eq!(shots.len(), steps + 4, "{side}");
+        assert_eq!(shots[steps]["what"], "identification");
+        assert!(shots[steps]["frames"].as_u64().unwrap() > 0, "{side}");
         let mut at = 0;
         for (k, s) in shots.iter().enumerate() {
             assert_eq!(s["first_frame"], at, "{name} shot {k}: {s}");
             at += s["frames"].as_u64().unwrap();
-            if k > 0 {
+            if k > steps {
                 assert_eq!(s["what"], "pulse");
-                assert_eq!(s["pulse"], k - 1);
+                assert_eq!(s["pulse"], k - steps - 1);
                 assert_eq!(s["frames"], record_len, "{s}");
                 assert!(s["level_db"].is_number());
                 assert_eq!(s["station_frame"], s["first_station_frame"], "{s}");

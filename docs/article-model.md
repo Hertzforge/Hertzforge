@@ -1119,9 +1119,9 @@ folder as `<folder>.ledger.json`. Pick the model in the project tree and its pag
 
 ![An article model's page: its identity, its response at two levels and its resonances](screenshots/article-model-light.png)
 
-On a screen narrower than 1300 pixels the project tree and the action table start folded, to give the
-page their room. **Project** and **Actions**, above the page, open them, and the cross at the top of each
-folds it again. What you put away or left open elsewhere stays as it was.
+On a screen narrower than 1300 pixels the project pane and the actions start folded, to give the page
+their room. Each is a strip with its name at the left: click it to open the pane, and the arrow at the
+pane's top folds it again. What you folded or left open elsewhere stays as it was.
 
 From the top:
 

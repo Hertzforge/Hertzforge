@@ -61,7 +61,6 @@ type FnHPb = unsafe extern "system" fn(H, *mut Bool) -> Ecode;
 type FnHH = unsafe extern "system" fn(H, H) -> Ecode;
 type FnHPh = unsafe extern "system" fn(H, *mut H) -> Ecode;
 type FnPh = unsafe extern "system" fn(*mut H) -> Ecode;
-type FnSingle = unsafe extern "system" fn(H, i32, u32, f64) -> Ecode;
 type FnErrStr = unsafe extern "system" fn(Ecode, *mut c_char, u32) -> *mut c_char;
 type FnCalloc = unsafe extern "system" fn(u32, u32, u32, u32, *mut H) -> Ecode;
 type FnBufPtr = unsafe extern "system" fn(H, *mut *mut c_void) -> Ecode;
@@ -101,7 +100,6 @@ pub(crate) struct OlLib {
     put_buffer: FnHH,
     get_buffer: FnHPh,
     queue_size: FnHUPu,
-    put_single: FnSingle,
     get_ss_list: FnPh,
     put_ss: FnHH,
     prestart: FnH,
@@ -245,7 +243,6 @@ impl OlLib {
             put_buffer: sym!(da, d, "olDaPutBuffer"),
             get_buffer: sym!(da, d, "olDaGetBuffer"),
             queue_size: sym!(da, d, "olDaGetQueueSize"),
-            put_single: sym!(da, d, "olDaPutSingleValue"),
             get_ss_list: sym!(da, d, "olDaGetSSList"),
             put_ss: sym!(da, d, "olDaPutDassToSSList"),
             prestart: sym!(da, d, "olDaSimultaneousPrestart"),
@@ -499,11 +496,6 @@ impl OlApi for OlLib {
         // SAFETY: the out-pointer is local.
         ok(unsafe { (self.queue_size)(h(ss.0), queue, &mut v) })?;
         Ok(v)
-    }
-
-    fn put_single_value(&self, ss: Hdass, code: i32, chan: u32, gain: f64) -> Result<(), Ecode> {
-        // SAFETY: plain values on a subsystem handle.
-        ok(unsafe { (self.put_single)(h(ss.0), code, chan, gain) })
     }
 
     fn ss_list(&self) -> Result<HssList, Ecode> {

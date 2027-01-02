@@ -85,7 +85,7 @@ reasons, and what waits for a person.
 
 | Level | In Specify |
 |---|---|
-| 0 Observe | read the project, the stages, the findings and the suggestions; run what only shows: Suggest Gauges and Controls, Preview Lab Test, Test Series, Check Against Envelope, What Measuring Needs and Count Pretest Exposure |
+| 0 Observe | read the project, the stages, the findings and the suggestions; run what only shows: Suggest Gauges and Controls, Preview Lab Test, Compare Routes, Test Series, Check Against Envelope, What Measuring Needs and Count Pretest Exposure |
 | 1 Plan | run the other operations of the stages on the agent's own open project; judge with a recipe |
 | 2 Prepare | save the project under a name of the agent's own, write a reference folder and write a test series file, inside the station's data folder |
 | 3 Run | nothing more |
@@ -137,6 +137,9 @@ name and what is new in it.
   name that derivation is refused, and one a person makes is recorded there by hand.
 - A specification with an agent's choice in it cannot be issued until a person approves the choice.
   That holds for the event's kind, duration and occurrences and for the class of a source too.
+  It holds for what an agent chose in another derivation that the specification rests on, such as the one that
+  holds the maps to a component: the issue names each such value and its derivation, and the approval is
+  recorded there with the person's name.
   `to_approve` lists them all. The one exception is a value a signed tailoring policy is the basis of,
   such as a response limit inside its bounds: the person approved it by signing the policy.
   The report names each one.

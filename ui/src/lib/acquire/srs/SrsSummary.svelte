@@ -5,6 +5,7 @@
 	 * grid, the time between pulses, the synthesized pulse's kinematics, feasibility); and what is
 	 * left to fix, each a click from its section.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber, counted } from '$lib/viz/format';
 	import { db, nothingMissing } from '../words';
@@ -30,8 +31,7 @@
 	const env = $derived(d.envelope.per_band ? 'A pair for each band' : `Alarm ${formatNumber(d.envelope.alarm_db[0], 3)} under, ${formatNumber(d.envelope.alarm_db[1], 3)} over; abort ${formatNumber(d.envelope.abort_db[0], 3)} under, ${formatNumber(d.envelope.abort_db[1], 3)} over (dB)`);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="srs-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="srs-summary">
 	<dl>
 		<div><dt>Target</dt><dd>{target}</dd></div>
 		<div><dt>Band grid</dt><dd>{grid}</dd></div>
@@ -55,6 +55,8 @@
 			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
+		{#if dry.scale}<p class="aq-small" data-testid="srs-summary-scale">{dry.scale.message}</p>{/if}
+		{#if dry.above_spec}<p><AboveSpecTag testid="srs-summary-above" /></p>{/if}
 	{:else if srs.checking}
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}
@@ -74,20 +76,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

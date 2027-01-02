@@ -1,18 +1,19 @@
 <script lang="ts">
 	/** What is said of the files brought in, opened or saved, until it is put away or another project is opened. */
 	import type { ProjectState } from '$lib/app/state.svelte';
-	import { foldedNotes } from './importNotes';
+	import Dismiss from '$lib/shell/Dismiss.svelte';
+	import { foldedNotes, saidOf } from './importNotes';
 
 	let { project }: { project: ProjectState } = $props();
 
 	/** The ones in sight; the service gives what has to be looked at first, and the last file read leads. */
 	const FEW = 2;
-	const notes = $derived(foldedNotes(project.importNotes));
+	const notes = $derived(foldedNotes(saidOf(project)));
 	// one line folded away takes the room it would have
 	const shown = $derived(notes.length > FEW + 1 ? FEW : notes.length);
 </script>
 
-{#if project.importNotes.length}
+{#if notes.length}
 	<div class="notes" role="status" data-testid="import-notes">
 		<strong>About the files read</strong>
 		<ul>
@@ -26,7 +27,7 @@
 				</ul>
 			</details>
 		{/if}
-		<button class="btn ghost sm" type="button" data-testid="import-notes-close" onclick={() => (project.importNotes = [])}>Put Away</button>
+		<div class="end"><Dismiss testid="import-notes-close" onclick={() => ((project.importNotes = []), (project.exportNote = null))} /></div>
 	</div>
 {/if}
 
@@ -40,6 +41,10 @@
 		border-left: 2px solid var(--line-3);
 		border-radius: var(--radius-sm);
 		overflow-wrap: anywhere;
+	}
+	.end {
+		display: flex;
+		justify-content: flex-end;
 	}
 	ul {
 		margin: 4px 0;

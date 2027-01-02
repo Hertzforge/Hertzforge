@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hertzforge.core.derivation import DerivationRecord, OpenFinding, open_findings
-from hertzforge.core.environment import Environment
+from hertzforge.core.environment import ROUTE_MARKS, Environment, how_mapped
 from hertzforge.core.progress import Cancelled
 from hertzforge.core.ranges import hertz
 from hertzforge.core.wording import count_of, joined, unmarked
@@ -80,8 +80,11 @@ PERSONS: dict[tuple[str, str], tuple[str, ...]] = {
     ('shock', 'shape'): ('project.shape_shock',),
     ('shock', 'margin_duration'): ('project.margin_shock',),
 }
-#: steps that make something to read beside the derivation, and take it no further
-BESIDE = frozenset({'project.life_damage'})
+#: the ceilings on a component's own response: a specification by its kind, and never the level of the test
+CEILINGS = 'project.response_limits'
+#: steps that make something to read beside the derivation, and take it no further; and the allowance
+#: for a map's error, which is no margin and leaves a profile a profile
+BESIDE = frozenset({'project.life_damage', 'project.add_expansion_allowance', CEILINGS})
 APPLY = 'project.apply_finding_action'
 #: how the finding of an agent's values begins: a person approves them on issuing
 APPROVAL = 'An agent chose'
@@ -132,6 +135,12 @@ def _event(project: Any, name: str) -> tuple[Any, dict[str, Any] | None]:
     return life, next((each for each in life.events if each['name'] == record.event), None)
 
 
+def _reads(source: Mapping[str, Any], classes: Collection[str] = MEASURED) -> bool:
+    """Whether a form that reads sources of these classes opens on this one. A field record taken to
+    a component is a model's prediction by its class, and is what its event has."""
+    return source['class'] in classes or classes is MEASURED and 'mapped' in source
+
+
 def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
               held: Sequence[tuple[str, dict[str, Any], int]] | None = None,
               classes: Collection[str] = MEASURED) -> list[str]:
@@ -145,7 +154,7 @@ def _measured(project: Any, name: str, kinds: Sequence[str], op_id: str = '',
     marked = op_id in READS_MARKS
     of: dict[str, list[tuple[str, int]]] = {}
     for made, source, step in env.became(project, name) if held is None else held:
-        if source['class'] in classes and made in project \
+        if _reads(source, classes) and made in project \
                 and projects.kind_of(project[made]) in kinds \
                 and not (marked and projects.kind_of(project[made]) == 'time_history'
                          and not project[made].shocks and _was_marked(project, name, made)):
@@ -366,6 +375,13 @@ def _one_way(project: Any, names: Sequence[str], op: Operation) -> None:
                     f'Pick which record to replicate: {", ".join(names)}.')
     if op.id == COMBINE:
         several = [each for each in names if len(set(project[each].response_dof)) > 1]
+        if several and how_mapped(project[several[0]]).startswith(ROUTE_MARKS):
+            raise _Asks(f'{several[0]} is a component\'s motion in several directions, and no rule '
+                        'chooses between one shaker and several',
+                        'For one shaker, a test along each axis: Derive Single-Axis Specifications makes '
+                        'an event for each, or Take One Axis takes one here, and Run All Stages goes '
+                        'on from there. For several, a matrix, in Derive Reference Matrix, which '
+                        'takes a fatigue exponent, the service time, the test time and a margin.')
         if several:
             raise _Asks(f'{several[0]} has several channels, and they do not say how many '
                         'shakers the test has',
@@ -397,7 +413,8 @@ def _made(project: Any, name: str, param: Param, op_id: str = '') -> str:
         steps.sort(key=lambda step: before.index(step['operation'])
                    if step['operation'] in before else -1)
     for step in reversed(steps):
-        if op_id in sines and step['operation'] in sines[sines.index(op_id):]:
+        if step['operation'] == CEILINGS \
+                or op_id in sines and step['operation'] in sines[sines.index(op_id):]:
             continue
         for entry in reversed(step['produced']):
             if entry['name'] in project and projects.takes(project, param, entry['name']):
@@ -523,7 +540,8 @@ def _foreseen(project: Any, name: str, op: Operation, left: Sequence[tuple[str, 
     stages before it make, and is known when it is reached."""
     scratch = type(project)(
         project.name, dict(project), project.active_geometry, project.project_type,
-        project.object_groups, copy.deepcopy(project.provenance), made_from=project.made_from)
+        project.object_groups, copy.deepcopy(project.provenance), made_from=project.made_from,
+        details=project.details, tests=project._tests)
     for each, obj in project.items():
         if isinstance(obj, (Environment, DerivationRecord)):
             dict.__setitem__(scratch, each, copy.deepcopy(obj))
@@ -584,7 +602,7 @@ def run_all_stages(project: Any, params: dict[str, Any]) -> list[dict]:
                       'in the project')
     kind = event['kind']
     left = _to_run(project, name, kind)
-    unread = [source['object'] for source in event['sources'] if source['class'] not in MEASURED]
+    unread = [source['object'] for source in event['sources'] if not _reads(source)]
     halt, rows = _blocked(project, name, left), []
     if not params['keep']:
         if halt is None:

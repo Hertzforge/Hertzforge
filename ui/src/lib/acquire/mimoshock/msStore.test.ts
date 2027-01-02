@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ChannelRow } from '$lib/protocol/types';
+import { MIMO_SHOCK_TOPICS, type MimoShockData } from '$lib/protocol/mimoShock';
+import type { ChannelRow, SpectrumView } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { lawAccepts, MimoShockStore } from './msStore.svelte';
 import { abortLineOf, endWords, ladderRungs, scaledCrossingWords } from './msWords';
@@ -175,6 +176,22 @@ describe('the MIMO Shock store', () => {
 		expect(ms.pulses.some((p) => p.warnings.some((w) => /arrive .* apart/.test(w)))).toBe(true);
 		expect(ms.primary).toBe('reset');
 	}, 30000);
+
+	it("draws each control's SRS error about a flat target with its tolerance, and no abort by frequency", async () => {
+		const { ms, client } = await screen();
+		ms.setKind('srs');
+		const frames: MimoShockData[] = [];
+		client.on(MIMO_SHOCK_TOPICS.data, (d) => frames.push(d as unknown as MimoShockData));
+		await client.request('mimo_shock.subscribe', { rate_hz: 5, plots: [{ id: 'all', quantity: 'control_error' }, { id: 'two', quantity: 'control_error', channel: 2 }] });
+		await toReview(ms);
+		await ms.proceed();
+		const drawn = (i: number) => frames.at(-1)?.plots[i].views[0] as SpectrumView | undefined;
+		await until(() => !!drawn(1));
+		expect(drawn(0)!.title).toBe('Control Error');
+		expect(drawn(0)!.series.map((s) => s.name)).toEqual(['Control 1', 'Control 2', 'Control 3', 'Control 4', 'Target', 'Alarm high', 'Alarm low']);
+		expect(drawn(1)!.series.map((s) => s.name)).toEqual(['Control 2', 'Target', 'Alarm high', 'Alarm low']);
+		expect(Array.from(drawn(1)!.series[1].y)).toEqual(Array(drawn(1)!.series[1].y.length).fill(0));
+	});
 
 	it('holds before the first pulse when a floor is above tolerance, until the operator says why in words', async () => {
 		const { ms, client } = await screen({}, 6, 3);

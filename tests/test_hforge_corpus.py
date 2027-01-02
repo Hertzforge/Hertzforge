@@ -447,6 +447,25 @@ def test_schema11_holds_an_element_stress_and_a_comparison_of_two():
     assert ratio.error_db == pytest.approx(6.0206, abs=1e-4) and ratio.source == 'SIM'
 
 
+def test_schema12_holds_a_component_a_region_and_the_map_between_them():
+    """The schema 12 file is the schema 11 project plus a region of two channels, a component with
+    what stood in its place on one flight, and a map of two bands from one to the other."""
+    held = native.load(os.path.join(CORPUS, 'schema12.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema11.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema12.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.COMPONENT_SCHEMA
+    assert list(held) == [*older, 'Interface', 'Component', 'Map']
+    assert list(held['Interface'].channels) == ['1Z+', '2Z+']
+    component = held['Component']
+    assert component.mass_kg == 2.5
+    assert [each['label'] for each in component.interface] == ['Foot 1', 'Foot 2']
+    assert component.stood_in('Environment', 'Cruise', 'Flight 1') == 'mass_simulator'
+    made = held['Map']
+    assert [(each['route'], each['low'], each['high']) for each in made.bands] == [
+        ('rigid', 0.0, 60.0), ('stated', 60.0, None)]
+    np.testing.assert_array_equal(made.bands[0]['matrix'], [[0.5, 0.5]])
+
+
 def test_schema9_holds_a_service_life_and_its_derivation():
     """The schema 9 file is the schema 8 project plus a service life of one
     event, and a specification issued from it with its record. The hashes

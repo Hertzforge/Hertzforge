@@ -36,7 +36,13 @@
    "index": 1,
    "velocity_ips": 0.04916,
    "displacement_mil": 0.0313,
-   "settling": false
+   "settling": false,
+   "tone": {
+    "hz": 25,
+    "level": 0.1999,
+    "velocity_ips": 0.4913,
+    "displacement_in": 0.006256
+   }
   },
   "pipeline_frames": 1063,
   "peak": {
@@ -152,14 +158,14 @@
      },
      {
       "label": "Velocity",
-      "value": 0.04916,
+      "value": 0.4913,
       "unit": "in/s",
       "status": "info"
      },
      {
       "label": "Displacement",
-      "value": 0.0313,
-      "unit": "mil",
+      "value": 0.006256,
+      "unit": "in pk-pk",
       "status": "info"
      },
      {

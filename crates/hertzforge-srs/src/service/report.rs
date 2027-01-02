@@ -341,6 +341,13 @@ pub enum EventKind {
     DelegatedFire { scale: f64, level_db: f64 },
     /// A freeform note (an honesty caveat surfaced during the run).
     Note { text: String },
+    /// The device's driver reported something that did not stop it: an underrun, a late
+    /// sample, a rate it changed.
+    DriverWarning {
+        /// The pulse it followed; `None` at arm, in the identification and at a stop.
+        pulse: Option<u64>,
+        text: String,
+    },
     /// Closed loop: identification finished.
     Identified {
         /// The burst's peak as played, volts.

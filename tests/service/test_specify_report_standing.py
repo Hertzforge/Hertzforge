@@ -12,16 +12,17 @@ import pytest
 from test_derivation_report import MANY, even, issued
 
 from hertzforge import Project
-from hertzforge.core.derivation import open_findings
+from hertzforge.core.derivation import DerivationRecord, open_findings
 from hertzforge.core.ranges import figures
 from hertzforge.core.report import Report
+from hertzforge.core.wording import when_said
 from hertzforge.report import derivation as told
 from hertzforge.report import derivation_body as body
 from hertzforge.report import derivation_kinds as kinds
 from hertzforge.report import one_page, standing
 from hertzforge.report.shown import InSI
 from hertzforge.report.viewer import read_viewer
-from hertzforge.service import reports
+from hertzforge.service import report_editor, reports
 
 from .specify_requests import done
 from .test_specify_report_print import revised  # noqa: F401
@@ -90,7 +91,7 @@ def test_an_acceptance_of_what_changed_since_no_longer_holds_and_is_not_counted(
     done(derived, 'bring_up_to_date', **RECORD)
     left = [each.finding for each in found_in(derived) if each.step is not None]
     assert len(left) == 3, left    # what was said of Run 2 was of the data it had
-    # one of them holds an issue, and a person accepts it of what the record is now
+    # a person accepts one of them again, of what the record is now
     done(derived, 'accept_derivation_finding', finding=left[0], by='B. Person', text='Seen again',
          **RECORD)
     text = text_of(derived)
@@ -104,7 +105,7 @@ def test_an_acceptance_of_what_changed_since_no_longer_holds_and_is_not_counted(
 
 def test_a_finding_is_at_the_step_the_app_has_it_at_and_an_acceptance_is_said_once(derived):
     text = text_of(derived)
-    assert '- Step 1, blocks issue: Level not steady' in text
+    assert '- Step 1, needs a look: Level not steady' in text
     assert '| Findings | 4 accepted by a person; 1 open, needs a look: No time on test' in text
     # each is under its finding, so there is no list of some of them
     assert text.count('; accepted by `A. Person`') == 3 and '### Acceptances' not in text
@@ -122,6 +123,23 @@ def pages(p, name):
     return {'screen': reports.page_views(p, {'name': name})['marking'],
             'print': str(read_viewer(reports.print_page(p, {'name': name, 'anyway': True})['html'])),
             'core': reports.render(p, {'name': name})}
+
+
+def test_the_editor_says_who_issued_the_specification_a_report_is_of(revised, validate):  # noqa: F811
+    p, name = revised
+    made = [reports.generate(p, {'template': 'specify_sheet', 'specification': name, 'revision': letter})
+            for letter in 'AB']
+    records = {each.revision: each for each in p.values() if isinstance(each, DerivationRecord)
+               and each.frozen}
+    for letter, sheet in zip('AB', made, strict=True):
+        said = report_editor.editor(p, sheet, None)
+        validate(said, 'reportEditorResult')
+        ((only),) = said['issued']
+        assert (only['revision'], only['by']) == (letter, records[letter].issued['by'])
+        assert only['when'] == when_said(records[letter].issued['at'])
+    # a report of nothing issued is still offered to be
+    p.add('Notes', Report('Notes', []))
+    assert 'issued' not in report_editor.editor(p, 'Notes', None)
 
 
 def test_a_sheet_made_before_a_later_revision_says_it_is_superseded(revised, tmp_path):  # noqa: F811

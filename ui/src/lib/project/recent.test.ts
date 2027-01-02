@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderOf, forgetProject, recentProjects, rememberProject, RECENT_KEPT, savedUnits } from './recent';
+import { fileIn, folderOf, forgetProject, holdsWords, recentProjects, rememberProject, RECENT_KEPT, savedUnits, whenSaid } from './recent';
 
 function storage(start: Record<string, string> = {}) {
 	const held = new Map(Object.entries(start));
@@ -48,5 +48,24 @@ describe('the recent projects', () => {
 	it('names the folder on either kind of path', () => {
 		expect(folderOf('/data/a/x.hforge')).toBe('/data/a');
 		expect(folderOf('C:\\data\\x.hforge')).toBe('C:\\data');
+	});
+
+	it('puts a new file in its folder under the name the service gives it', () => {
+		expect(fileIn('/data/a/', 'Bracket Qual')).toBe('/data/a/Bracket Qual.hforge');
+		expect(fileIn('C:\\data\\', 'X/Y: 2')).toBe('C:\\data\\X-Y- 2.hforge');
+		expect(fileIn('/data', ' ..')).toBe('/data/Project.hforge');
+	});
+
+	it('says when a file was changed as a person does, and what it holds, leaving out what is not known', () => {
+		const now = new Date(2026, 11, 30, 15, 0);
+		const at = (...d: [number, number, number, number, number]) => new Date(...d).getTime() / 1000;
+		expect(whenSaid(at(2026, 11, 30, 9, 41), now)).toMatch(/^Today, 9:41.AM$/);
+		expect(whenSaid(at(2026, 11, 29, 23, 59), now)).toBe('Yesterday');
+		expect(whenSaid(at(2026, 11, 22, 8, 0), now)).toBe('December 22');
+		expect(whenSaid(at(2025, 11, 22, 8, 0), now)).toBe('December 22, 2025');
+		expect(whenSaid(null, now)).toBe('');
+		expect(holdsWords({ tests: 1, runs: 0 })).toBe('1 test, 0 runs');
+		expect(holdsWords({ tests: null, runs: null })).toBe('');
+		expect(holdsWords(undefined)).toBe('');
 	});
 });

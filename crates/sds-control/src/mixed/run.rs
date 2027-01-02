@@ -10,6 +10,7 @@ use super::config::{round, LawFacts, WireMixed};
 use super::record::{self as mrec, PartPoint};
 use super::view::{self, End, IdentFacts, LiveChannel, MixedView, State, StationRef};
 use super::{model, refuse, wrong_state};
+use crate::history::{History, Level};
 use crate::protocol::{num, MethodError};
 use crate::random::backend::{Interruptible, ABORT, NONE};
 use crate::random::record as rrec;
@@ -374,6 +375,8 @@ struct Actor {
     stop_at_t: Option<f64>,
     t_before: Option<f64>,
     last_publish: Option<Instant>,
+    /// Frames handed to the history.
+    history_end: u64,
     pace: Pace,
     /// Station time of the first engaged chunk; `elapsed_s` counts holds out.
     held_s: f64,
@@ -422,6 +425,7 @@ pub fn spawn(
             stop_at_t: None,
             t_before: None,
             last_publish: None,
+            history_end: 0,
             pace,
             held_s: 0.0,
             full_level_done_s: 0.0,
@@ -714,7 +718,7 @@ impl Actor {
         let hardware = station.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &station.provenance.station_label,
@@ -793,6 +797,14 @@ impl Actor {
         let fs = svc.sample_rate_hz();
         let tick_frames = crate::sine::config::tick_frames(fs, self.plan.wire.tick_ms);
         self.view.grid.fs_hz = fs;
+        // the tap carries the control channels
+        let controls = table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && c.role == ChannelRole::Control)
+            .map(|c| c.index)
+            .collect();
+        self.view.history = Some(History::new(fs, controls, Level::Density));
         self.view.grid.df_hz = fs / self.view.grid.n_pts.max(1) as f64;
         self.view.grid.tick_frames = tick_frames;
         self.view.grid.actual = true;
@@ -1487,6 +1499,13 @@ impl Actor {
             trusted_frac: st.trusted_frac,
             passed: st.band_coherence >= c.coherence_floor,
         });
+        self.view.limit_review = (svc.limit_margins().iter())
+            .map(|(channel, margins)| {
+                let row = (self.view.channels.iter()).find(|c| c.index == *channel);
+                let name = row.map_or("", |c| c.description.as_str());
+                crate::limit_review::row(Some(*channel), name, margins)
+            })
+            .collect();
     }
 
     fn ender(&self) -> String {
@@ -1578,8 +1597,17 @@ impl Actor {
             return;
         }
         let r = svc.run_chunk();
-        // The time plots' tap is drained every chunk; the frames carry spectra only.
-        svc.service_analysis_tapped(|_, _| {});
+        // The tap is drained every chunk, into what the time plots and spectrograms show.
+        let (history, end) = (self.view.history.as_deref(), &mut self.history_end);
+        let (mut batch, mut width) = (Vec::new(), 1);
+        svc.service_analysis_tapped(|blk, stride| {
+            // a batch goes over as one block, however many ticks it holds
+            batch.extend_from_slice(blk);
+            width = stride;
+        });
+        if let (Some(h), false) = (history, batch.is_empty()) {
+            h.follow(end, &batch, width);
+        }
         self.follow_start();
         match r {
             Ok(true) => {

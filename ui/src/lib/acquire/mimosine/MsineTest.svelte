@@ -8,6 +8,7 @@
 	import { untrack } from 'svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { TEST_KINDS } from './msineSetup';
 	import type { MimoSineStore } from './msineStore.svelte';
 
@@ -127,7 +128,7 @@
 	<div class="aq-group">
 		<h3>Acquisition</h3>
 		<div class="aq-fields">
-			<NumberField id="msine-fs" label="Rate asked of the station" unit="Hz" nullable="The usual rate, 16384" step={1024} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} />
+			<SampleRateField id="msine-fs" label="Rate asked of the station" unit="Hz" nullable="The usual rate, 16384" step={1024} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} />
 			<NumberField id="msine-tick" label="Control tick" unit="ms" step={1} min={2} max={1000} bind:value={d.acquisition.tick_ms} errors={errs('acquisition.tick_ms')} help="Converted to whole frames at the rate the station adopts; 8 ms at least for a law file." disabled={locked} />
 		</div>
 	</div>

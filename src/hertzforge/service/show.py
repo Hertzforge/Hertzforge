@@ -32,6 +32,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from hertzforge.core import project_details
 from hertzforge.core.ranges import low_to_high
 
 from . import display_units
@@ -683,10 +684,11 @@ def _alone(project: Any, name: str, picks: list[int],
     if isinstance(obj, RunRecord):
         from hertzforge.report.run_records import field_value
 
-        return [v.reading(name, [
-            v.row(label, field_value(obj, field) or '', None,
-                  'warn' if field == 'outcome' and obj.outcome != 'completed' else 'info')
-            for label, field in RUN_FACTS])], []
+        with project_details.reading(project.details):
+            return [v.reading(name, [
+                v.row(label, field_value(obj, field) or '', None,
+                      'warn' if field == 'outcome' and obj.outcome != 'completed' else 'info')
+                for label, field in RUN_FACTS])], []
     if isinstance(obj, ArticleModel):
         return [_article_model(name, obj)], []
     if isinstance(obj, TestSetup):
@@ -706,7 +708,23 @@ def _alone(project: Any, name: str, picks: list[int],
         return _environment(name, obj), []
     if isinstance(obj, DerivationRecord):
         return _derivation(name, obj), []
+    of_component = _of_component(project, name, obj)
+    if of_component:
+        return of_component, []
     return [], [f'{name} ({_kind(obj).replace("_", " ")}) has no view of its own here yet']
+
+
+def _of_component(project: Any, name: str, obj: Any) -> list[dict]:
+    """A component, a region or a map to one, as the operation that made it shows it; none for an
+    object of another kind."""
+    from hertzforge.core.component import Component, Region
+    from hertzforge.core.component_map import ComponentMap
+
+    from .ops_specify_component import _component_views, _region_views
+    from .ops_specify_map import map_views
+
+    views = {Component: _component_views, Region: _region_views, ComponentMap: map_views}
+    return views[type(obj)](project, name) if type(obj) in views else []
 
 
 def _environment(name: str, life: Any) -> list[dict]:
@@ -725,7 +743,12 @@ def _environment(name: str, life: Any) -> list[dict]:
     if issued:
         views.append(v.table(f'{name}: specifications issued', (
             'Specification', 'Event', 'Latest revision', 'Issued by', 'Object'), issued))
-    return [*views, v.reading(name, [v.row('Edited in', 'the Specify workspace', None, 'info')])]
+    rests = life.rests_on
+    return [*views, v.reading(name, [
+        *([v.row('Rests on', f'the environment {rests["environment"]}, the component '
+                 f'{rests["component"]["name"]} and the map {rests["map"]["name"]}', None, 'info')]
+          if rests else []),
+        v.row('Edited in', 'the Specify workspace', None, 'info')])]
 
 
 def _derivation(name: str, record: Any) -> list[dict]:

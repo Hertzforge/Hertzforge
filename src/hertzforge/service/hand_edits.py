@@ -20,13 +20,14 @@ a person's notch or limit rests on (`persons_hold`). A person's
 change of what an issued revision rests on is a line of the journal that says it was a person's.
 
 Whoever asked, and whatever refused it, a request that is refused changes nothing: every request
-that may change a project is run by `running`, which puts it back (`whole_steps.AsItWas`)."""
+that may change a project is run by `running`, which puts it back (`core.as_it_was.AsItWas`)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from hertzforge.core.as_it_was import AsItWas
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.derivation import DerivationRecord, being_replayed, edits_watched, resting
 from hertzforge.core.environment import Environment, content_hash
@@ -87,8 +88,7 @@ def running(title: str, params: Mapping[str, Any], call: Callable[..., Any], pro
     itself in, and one of an issued derivation, which takes no step. `edits` is whether the call
     is one that changes objects, whose work for an agent is looked over when it is done. `also`
     are things beside the project that a refusal puts back with it."""
-    from .exports import named_in
-    from .whole_steps import AsItWas  # they read modules that read this one
+    from .exports import named_in  # it reads modules that read this one
 
     named = params.get('derivation') or ''
     agent = acting.agent()

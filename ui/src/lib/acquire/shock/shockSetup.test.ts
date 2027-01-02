@@ -18,7 +18,8 @@ import {
 	shockByKey,
 	shockItemKey,
 	shockSectionOf,
-	toShockConfig
+	toShockConfig,
+	type ShockDraft
 } from './shockSetup';
 
 const LAW: LawEntry = {
@@ -56,7 +57,7 @@ const FULL: ShockConfig = {
 	acquisition: { fs_hz: 25600, srs: { f_lo_hz: 10, f_hi_hz: 5000, bands_per_octave: 6, band_tol_db: 6 }, pvss: true },
 	schedule: { mode: 'manual', levels_db: [-10, -5, -2, 0], pulses: [2, 1, 1, 4], start_db: -5, advance: 'count', max_pulses_per_level: 7 },
 	spacing: { cooling_s: 3, settling_s: 1.5, compute_s: 0.75 },
-	identification: { drive_vrms: 0.1, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.85, review: false },
+	identification: { level_db: -18, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.85, review: false },
 	control: {
 		law: { id: 'fd_correct', params: { beta: 0.25, max_db_per_pulse: 3 } },
 		band_hz: [8, 4500],
@@ -160,6 +161,12 @@ describe('a configuration through the draft and back', () => {
 		const d = loadShockSetup(old);
 		expect(d.record).toEqual(defaultShockSetup().record);
 		expect('capture' in d).toBe(false);
+	});
+
+	it('opens a setup identified at a drive in volts at the usual level', () => {
+		const old = { ...defaultShockSetup(), identification: { drive_vrms: 0.3, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.8, review: false } };
+		const d = mergeShockSetup(old as unknown as Partial<ShockDraft>);
+		expect(d.identification).toEqual({ level_db: -12, duration_s: 6, nfft: 4096, band_hz: [10, 4000], min_mean_coherence: 0.8, review: false });
 	});
 
 	it('sends only the parameters the law declares', () => {

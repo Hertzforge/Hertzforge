@@ -56,11 +56,13 @@
   ],
   "quantities": [
    "control",
+   "control_error",
    "drive",
    "response",
    "phase",
    "thd",
    "time",
+   "spectrogram",
    "identification",
    "law",
    "readings"

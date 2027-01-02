@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from hertzforge.core import canonical, component_reference
 from hertzforge.core.band_cover import BAND_RULE_SAID, BAND_RULES, DIP_DB, MEAN_SQUARE, fits_over
 from hertzforge.core.breakpoints import segment_slopes
 from hertzforge.core.compliance import log_interpolate, specification_rms
@@ -1091,6 +1092,8 @@ HOLD = Param('hold_ends', 'Hold the end levels flat out to the band given, past 
              'boolean', default=False)
 OVER = Param('over_db', 'List where over by', 'number', default=1.5, unit='dB', min=0.0,
              max=MOST_OVERSHOOT_DB, step=0.5)
+RESONANCES = Param('resonances', 'Resonances of the component on its mount, in Hz (blank: not known)',
+                   'string', default='')
 
 
 @dataclass
@@ -1429,6 +1432,8 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     from hertzforge.core.author import SpecificationDraft
 
     name, params = params['limit'], _steepest_wanted(params)
+    with core_refusals():
+        resonances = component_reference.typed(canonical.text(params['resonances']), 'resonances')
     limit, made = _limit_of(project, name, params['low'], params['high'], params['hold_ends'])
     cut = '. '.join(each for each in (made.said, (
         f'"{HOLD.label}" was not used: the band given has no end past them'
@@ -1455,7 +1460,8 @@ def shape_profile(project: Any, params: Resolved) -> list[dict]:
     ranges = _ranges_over(strip)
     if strip.lowest < -SAME_LEVEL_DB or strip.uncovered:
         raise refused(f'the profile falls {-strip.lowest:.2f} dB under the limit')
-    found = [*made.found, *written_elsewhere(name, dof, project[name].response_dof)]
+    found = [*made.found, *written_elsewhere(name, dof, project[name].response_dof),
+             *component_reference.filled(spec, project[name], name, resonances, 'typed in Hz')]
     if over := fit.overshoot_db > wanted + SAME_LEVEL_DB:
         found.append(_over_wanted(limit, fit, strip, name, wanted, most, params['band_rule'],
                                   _binding(limit, params, bar.within)))
@@ -2156,7 +2162,7 @@ OPERATIONS = all_whole((
                 'the reading chosen, each band\'s mean square or its steps. It says where it '
                 'stands over the limit, and by how much.',
         params=(LIMIT, LOW, HIGH, HOLD, FORM, MOST, ALLOWED, BAND_RULE, RAMPS, STEEPEST, OVER, DAMAGE_B,
-                DAMAGE_Q, DOF, KEEP, INSIDE),
+                DAMAGE_Q, RESONANCES, DOF, KEEP, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=shape_profile, previews=True,
         previews_in_place=True, commits='keep', edits_when=lambda params: params['keep']),
     Operation(

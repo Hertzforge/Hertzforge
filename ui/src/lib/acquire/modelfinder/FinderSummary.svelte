@@ -1,21 +1,19 @@
 <script lang="ts">
 	/**
 	 * The Model Finder setup in a few lines, beside every section: what the run plays and costs as the
-	 * service plans it, whether the selected station may run it, every refusal and warning in the
-	 * service's own words, and what is left to fix or to read, each a click from its section.
+	 * service plans it, every refusal and warning in the service's own words, and what is left to fix
+	 * or to read, each a click from its section.
 	 */
 	import { timeWords } from '$lib/model/modelWords';
 	import { FINDER_PROTECTIONS } from '$lib/protocol/modelFinder';
-	import FinderHere from './FinderHere.svelte';
 	import { FINDER_SECTIONS, percentWords, type FinderSection } from './finderSetup';
 	import type { ModelFinderStore } from './finderStore.svelte';
 
 	interface Props {
 		finder: ModelFinderStore;
 		onopen: (s: FinderSection) => void;
-		onconfigure?: (() => void) | null;
 	}
-	let { finder, onopen, onconfigure = null }: Props = $props();
+	let { finder, onopen }: Props = $props();
 
 	const d = $derived(finder.setup);
 	const plan = $derived(finder.plan);
@@ -31,9 +29,7 @@
 	const refused = $derived(finder.current ? [...new Set(Object.entries(finder.fieldErrors).filter(([k]) => !(k in finder.local)).flatMap(([, v]) => v))] : []);
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="mf-summary">
-	<h2>Summary</h2>
-	<FinderHere {finder} {onconfigure} />
+<div class="summary" data-testid="mf-summary">
 	<dl>
 		<div><dt>Article</dt><dd data-testid="mf-summary-article">{[d.identity.design || d.record.article || 'Not named', d.identity.serial && `serial ${d.identity.serial}`].filter(Boolean).join(', ')}</dd></div>
 		<div><dt>Channels</dt><dd>{count(ch.controls.length, 'control')}, {count(ch.drives.length, 'drive')}, {count(ch.limits.length, 'limit')}, {count(ch.monitors.length, 'other gauge')}</dd></div>
@@ -81,15 +77,9 @@
 		{:else if check?.ok}<p class="aq-small ok">Nothing is missing: the setup checks clean.</p>
 		{:else if !finder.checking}<p class="aq-small" data-testid="mf-unchecked"><strong>Not checked yet.</strong> {finder.acq.tableDirty ? 'The channel table has edits that are not applied. Apply Setup sends them and checks everything.' : 'The control service has not checked the setup as it stands.'}</p>{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

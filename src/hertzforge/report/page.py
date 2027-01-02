@@ -739,6 +739,25 @@ const LONE_PLOT = 184;
 /* how a limit drawn as a line is told from another, whatever its color */
 const LIMIT_DASH = { dashed: [8, 5], dotted: [2, 3], 'dash-dot': [9, 3, 2, 3] };
 const LIMIT_INK = { tolerance: '#9a6a00', abort: '#c0392b' };
+/* a curve's marker, open so that the curve under it shows, a circle or a
+   square every so many pixels along; a second curve's stand between the
+   first's, so that two that lie on each other still show both */
+const MARKED_EVERY = 36;
+function curveMarks(g, curve, xs, index, px, py) {
+  g.setLineDash([]); g.lineWidth = 1.3;
+  let next = null;
+  for (let i = 0; i < curve.y.length; i++) {
+    if (curve.y[i] === null || xs[i] === null) continue;
+    const X = px(xs[i]), Y = py(curve.y[i]);
+    if (next === null) next = X + (index % 2) * MARKED_EVERY / 2;
+    if (X < next) continue;
+    next += MARKED_EVERY * (1 + Math.floor((X - next) / MARKED_EVERY));
+    g.beginPath();
+    if (curve.marker === 'square') g.rect(X - 3, Y - 3, 6, 6);
+    else g.arc(X, Y, 3.2, 0, 2 * Math.PI);
+    g.stroke();
+  }
+}
 
 function plotBlock(block, into) {
   /* `into`: a cell of a grid figure to draw in, rather than a section
@@ -1169,6 +1188,7 @@ function plotBlock(block, into) {
         }
       }
       g.stroke(); g.globalAlpha = 1;
+      if (curve.marker) curveMarks(g, curve, xs, index, px, py);
     });
     g.setLineDash([]);
     // mode bookmarks: a dashed line and staggered frequency label at
@@ -2336,13 +2356,16 @@ function panelsBlock(block, s) {
     plotBlock(Object.assign({}, figure, { caption: '', panel: true, alone }), holder);
     grid.appendChild(holder); })));
   const key = document.createElement('div'); key.className = 'legend lines';
-  block.panels.forEach(([words, dash]) => {
+  block.panels.forEach(([words, dash, marker]) => {
     const item = document.createElement('span');
     item.innerHTML = '<svg width="28" height="8" aria-hidden="true"><line x1="0" '
       + 'y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="1.6" '
       + 'stroke-dasharray="' + (dash ? LIMIT_DASH[dash].join(' ') : 'none')
-      + '"/></svg>';
-    item.append(' ' + words + ', ' + (dash || 'solid')); key.appendChild(item); });
+      + '"/>' + (marker ? (marker === 'square'
+        ? '<rect x="11" y="1" width="6" height="6"' : '<circle cx="14" cy="4" r="3.2"')
+        + ' fill="none" stroke="currentColor" stroke-width="1.3"/>' : '') + '</svg>';
+    item.append(' ' + words + ', ' + (dash || 'solid')
+      + (marker ? ' with ' + marker + 's' : '')); key.appendChild(item); });
   s.insertBefore(key, s.firstChild);
   s.insertBefore(grid, key);
 }

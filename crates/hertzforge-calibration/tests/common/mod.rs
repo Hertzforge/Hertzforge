@@ -99,6 +99,7 @@ pub fn record(id: &str, date: &str, devices: Vec<Device>) -> Record {
         station: Station {
             backend: "example".into(),
             devices,
+            rate_hz: None,
             driver: String::new(),
         },
         references: vec![Reference {
@@ -140,6 +141,8 @@ pub fn record(id: &str, date: &str, devices: Vec<Device>) -> Record {
                 gain: 1.000_5,
                 offset_v: 0.000_1,
             },
+            rate_hz: None,
+            gain_per_hz: None,
             replaces: None,
         }],
         interval_days: 365,

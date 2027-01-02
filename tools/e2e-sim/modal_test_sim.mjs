@@ -53,7 +53,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { bothTabs, freePort, openPane, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -244,12 +244,12 @@ async function open(theme) {
 async function table(a, shaker) {
 	await section(a, 'station');
 	await until(a, 'the channel table', async (p) => (await p.locator('[data-testid^="channel-on-"]').count()) >= 4);
-	const states = await a.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked]));
+	const states = await bothTabs(a, (p) => p.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => [Number(e.dataset.testid.replace('channel-on-', '')), e.checked])));
 	for (const [i, checked] of states) {
 		const on = i <= 3 || (shaker && i <= 5);
-		if (checked !== on) await toggle(a.locator(`[data-testid="channel-on-${i}"]`), on);
+		if (checked !== on) await toggle(await showRow(a, `channel-on-${i}`), on);
 	}
-	for (const i of [2, 3]) await tid(a, `channel-role-${i}`).selectOption('monitor');
+	for (const i of [2, 3]) await (await showRow(a, `channel-role-${i}`)).selectOption('monitor');
 	await fill(a.getByLabel('Channel 1 description', { exact: true }), shaker ? 'Force gauge A' : 'Hammer');
 	await fill(a.getByLabel('Channel 1 units', { exact: true }), 'N');
 	for (const [i, d] of [[3, 'Accel A'], [4, 'Accel B']]) {
@@ -258,10 +258,10 @@ async function table(a, shaker) {
 	}
 	if (shaker) {
 		// a second shaker: its force gauge on row 5, its drive on row 6
-		await tid(a, 'channel-role-4').selectOption('monitor');
+		await (await showRow(a, 'channel-role-4')).selectOption('monitor');
 		await fill(a.getByLabel('Channel 5 description', { exact: true }), 'Force gauge B');
 		await fill(a.getByLabel('Channel 5 units', { exact: true }), 'N');
-		await tid(a, 'channel-role-5').selectOption('drive');
+		await (await showRow(a, 'channel-role-5')).selectOption('drive'); // the row moves to Outputs, and the table with it
 		await fill(a.getByLabel('Channel 6 description', { exact: true }), 'Drive B');
 		await fill(a.getByLabel('Channel 6 units', { exact: true }), 'V');
 	}
@@ -414,11 +414,13 @@ async function impact(theme, full) {
 	await section(a, 'dofs');
 	if (full) {
 		await until(a, 'the check', async (p) => (await p.locator('[data-testid="mt-said"] [data-reason="no_reference"]').count()) > 0 || (await tid(p, 'mt-todo-dofs').count()) > 0, 20_000);
+		await openPane(a, 'summary');
 		check('a setup with no reference is refused in DOFs', (await tid(a, 'mt-todo-dofs').count()) === 1, await text(a, 'mt-summary').catch(() => ''));
 	}
 	await dof(a, 1, 1, 'reference');
 	await dof(a, 3, 2, 'response');
 	await dof(a, 4, 3, 'response');
+	await openPane(a, 'summary');
 	if (full) check('the DOFs wait in the table until it is applied', (await tid(a, 'mt-dofs-dirty').count()) === 1 || (await tid(a, 'mt-summary-table').count()) === 1);
 	if (full) await shot(a, 'setup_dofs');
 

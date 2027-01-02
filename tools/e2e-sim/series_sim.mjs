@@ -703,9 +703,12 @@ try {
 	await a.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
 	await tid(a, 'palette-input').fill('New Project');
 	await tid(a, 'palette-row-act:new-project').click();
-	// The series' runs were read into this project and nobody saved it: the app asks first.
+	await tid(a, 'project-form-name').fill('Bracket Life');
+	await tid(a, 'project-form-folder').fill('');
+	await tid(a, 'project-form-submit').click();
+	// The series' runs were read into this project and nobody saved it: the app asks before it makes another.
 	await until(a, 'the question about the unsaved project', (p) => tid(p, 'ask').isVisible(), 10_000);
-	check('New Project asks before it lets unsaved changes go', /has unsaved changes\. Discard them\?/.test(await text(a, 'ask-text')), await text(a, 'ask-text'));
+	check('New Project asks before it lets unsaved changes go', /has unsaved changes\. .*Discard them\?/.test(await text(a, 'ask-text')), await text(a, 'ask-text'));
 	await tid(a, 'ask-ok').click();
 	await until(a, 'the question answered', async (p) => (await tid(p, 'ask').count()) === 0, 10_000);
 	await until(a, 'a project', async (p) => (await attr(p, 'setup-save', 'aria-disabled')) === 'false', 30_000);

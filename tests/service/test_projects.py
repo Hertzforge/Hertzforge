@@ -28,8 +28,13 @@ def test_a_new_project_is_empty_and_named(validate):
     state = projects.new({'title': ' Bracket Survey '})
     summary = projects.summary(state)
     validate(summary, 'project')
-    assert summary == {'title': 'Bracket Survey', 'file': None, 'units': None,
-                       'modified': False, 'objects': [], 'active_geometry': None, 'links': []}
+    # which project it is, and which opening of it, is its own each time
+    assert summary.pop('id') != summary.pop('opened')
+    assert summary == {'title': 'Bracket Survey', 'file': None, 'key': None, 'units': None,
+                       'id_new': False, 'modified': False, 'objects': [], 'active_geometry': None, 'links': [],
+                       'tests': [], 'runs': [],
+                       'details': dict.fromkeys(('article', 'part_number', 'serial_number',
+                                                 'operator', 'notes', 'article_said'), '')}
 
 
 def test_importing_a_run_lists_its_objects_and_reports_progress(validate):
@@ -227,7 +232,8 @@ def test_a_connection_starts_with_an_empty_project_that_saves(tmp_path):
 
 
 @pytest.mark.parametrize('name', ['request_project_import', 'event_project_progress',
-                                  'response_project_import'])
+                                  'response_project_import', 'request_project_add_run',
+                                  'response_project_add_run'])
 def test_the_project_goldens_validate_and_round_trip(name, validate):
     import json
 
@@ -238,7 +244,9 @@ def test_the_project_goldens_validate_and_round_trip(name, validate):
     validate(message)
     part = {'request_project_import': ('params', 'projectImportParams'),
             'event_project_progress': ('data', 'projectProgress'),
-            'response_project_import': ('result', 'projectImportResult')}[name]
+            'response_project_import': ('result', 'projectImportResult'),
+            'request_project_add_run': ('params', 'projectAddRunParams'),
+            'response_project_add_run': ('result', 'projectAddRunResult')}[name]
     validate(message[part[0]], part[1])
     assert frames.pack(message) == json.dumps(message, separators=(',', ':'),
                                               ensure_ascii=False)

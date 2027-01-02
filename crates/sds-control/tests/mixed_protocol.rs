@@ -713,6 +713,7 @@ fn the_mixed_display_is_cut_to_the_floor_bands_lines_as_randoms() {
             trusted: vec![true; 101],
             trusted_frac: 1.0,
         }),
+        ..MixedDisplay::default()
     };
     let b = on_band(d, Some((20.0, 30.0)));
     assert_eq!(b.grid.f0_hz, 20.0);

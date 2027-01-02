@@ -792,6 +792,7 @@ export class ModelFinderStore {
 			return false;
 		}
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('model_finder', config, key);
 		this.served = { run_id: res.state.run_id, config, check: res.check };
 		this.onStatus(res.state);
 		this.acq.fleetingNote({ tone: 'pass', text: APPLIED });

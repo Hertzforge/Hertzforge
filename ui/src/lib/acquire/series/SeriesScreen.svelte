@@ -15,6 +15,7 @@
 	import type { NoticesHost } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
 	import ModelMark from '../model/ModelMark.svelte';
+	import Dismiss from '$lib/shell/Dismiss.svelte';
 	import Notices from '../Notices.svelte';
 	import StationChip from '../screen/StationChip.svelte';
 	import { clock } from '../words';
@@ -176,7 +177,7 @@
 						<button class="btn" data-testid="series-watch" onclick={() => tests.choose('mimo_random')} title="The run's own screen. The top bar comes back here.">Watch the Run</button>
 					{/if}
 					<p class="says" data-testid="series-stop-words">{barWords(series.state, series.stopping, !!status && !status.takes.includes('load'))}</p>
-					<div class="ends">
+					<div class="ends" data-ends>
 						<button class="btn stop" class:off={!!stopWhy} aria-disabled={!!stopWhy} title={stopWhy ?? undefined} data-testid="series-stop-act" onclick={() => !stopWhy && series.stop()}>
 							<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2 4h4l8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
 							<span class="two"><span>Stop the Series</span><small>Ramps down</small></span>
@@ -199,7 +200,7 @@
 			</div>
 		{/if}
 		{#if mimo.refusal}
-			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div><button class="btn sm" data-testid="series-run-refusal-close" onclick={() => mimo.dismissRefusal()}>Close</button></div>
+			<div class="aq-notice warn" role="alert"><div class="grow"><strong>{mimo.refusal.title}.</strong> {mimo.refusal.message}</div><Dismiss testid="series-run-refusal-close" onclick={() => mimo.dismissRefusal()} /></div>
 		{/if}
 		{#if acq.asksBack && !acq.isController}
 			<div class="aq-notice warn" role="status" data-testid="series-take-back">
@@ -556,7 +557,7 @@
 		color: var(--text-2);
 	}
 
-	@media (max-width: 1000px) {
+	@container workspace (max-width: 916px) {
 		.board,
 		.first {
 			grid-template-columns: minmax(0, 1fr);

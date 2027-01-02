@@ -3,13 +3,14 @@
 	 * Every play after identification, newest last: its kind, the level and rung it played at and its
 	 * iteration there, the service's judgement (rms, peak and spectral error, and the gate), the drive
 	 * and response peaks, its alignment drift, the law call that made its drive and the values the law
-	 * reported. A play picked here (its Records button, or a click on its row) opens its target,
+	 * reported. A play picked here (the arrow at its Records, or a click on its row) opens its target,
 	 * response, error and drive records below the table; the service holds the most recent plays'
 	 * records, and an older play keeps its row.
 	 */
 	import type { LawEntry } from '$lib/protocol/mimo';
 	import type { TwrPlayRow } from '$lib/protocol/twr';
 	import type { View } from '$lib/protocol/types';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { bothSides } from '../plots/present';
@@ -84,7 +85,7 @@
 							<td class="num r" class:unmeasured={p.drift_frames === null}>{driftWords(p)}</td>
 							<td class="law">{lawCallWords(p)}{#if p.clamped_bins > 0}<span class="sub">, {p.clamped_bins} bins held</span>{/if}</td>
 							{#each values as d (d.key)}<td class="num r">{n(p.law?.values?.[d.key])}</td>{/each}
-							<td><button class="btn ghost sm" aria-pressed={open} data-testid="twr-play-records-{p.index}" disabled={busy === p.index} onclick={() => ontoggle(p.index)}>{open ? 'Close' : 'Records'}</button></td>
+							<td><RowArrow {open} row={playNumber(p.index)} holds="its records" onclick={() => ontoggle(p.index)} disabled={busy === p.index} testid="twr-play-records-{p.index}">Records</RowArrow></td>
 						</tr>
 					{/each}
 				</tbody>

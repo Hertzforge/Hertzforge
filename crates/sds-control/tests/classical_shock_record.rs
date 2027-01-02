@@ -143,7 +143,9 @@ async fn run_to_end(c: &mut Client, config: Value) -> (Value, PathBuf) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_classical_shock_run_leaves_a_complete_self_describing_folder() {
     let schema = Schema::load();
-    let addr = serve(Service::with_options(real(0.0))).await;
+    // Paced, twenty times over: with no clock at all the identification's steps come
+    // faster than any disk and overrun the recorder's 4 s of buffer.
+    let addr = serve(Service::with_options(real(20.0))).await;
     let mut c = Client::connect(addr).await;
     let (end, folder) = run_to_end(&mut c, config(0.05)).await;
     schema.assert_valid(&end, Some("shockState"));
@@ -225,26 +227,31 @@ async fn a_classical_shock_run_leaves_a_complete_self_describing_folder() {
     let last = log.last().unwrap();
     assert_eq!(last["data"]["outcome"], "completed", "{last}");
 
-    // 8. the data: every enabled input and the drive, one shot each for the
-    // identification and every pulse
+    // 8. the data: every enabled input and the drive, one shot each for the steps to
+    // the identification's level, the identification and every pulse
     for (name, width) in [("inputs", 2usize), ("drives", 1)] {
         let side = read_json(&folder.join(format!("streams/{name}/stream.json")));
         assert_eq!(side["complete"], true, "{side}");
         assert_eq!(side["channels"].as_array().unwrap().len(), width);
         let shots = side["shots"].as_array().unwrap();
-        assert_eq!(shots.len(), 4, "{side}");
-        assert_eq!(shots[0]["what"], "identification");
+        let steps = shots
+            .iter()
+            .take_while(|s| s["what"] == "identification_level")
+            .count();
+        assert!(steps > 0, "{side}");
+        assert_eq!(shots.len(), steps + 4, "{side}");
+        assert_eq!(shots[steps]["what"], "identification");
         // Every shot is its record and then four blocks (64 frames at this
         // rate) of silence: the identification's 1024 frames, and each pulse's
         // record, the pulse with margins of half a period of the 5 Hz band edge.
-        assert_eq!(shots[0]["frames"], 1024 + 256, "{side}");
+        assert_eq!(shots[steps]["frames"], 1024 + 256, "{side}");
         let mut at = 0;
         for (k, s) in shots.iter().enumerate() {
             assert_eq!(s["first_frame"], at, "{name} shot {k}: {s}");
             at += s["frames"].as_u64().unwrap();
-            if k > 0 {
+            if k > steps {
                 assert_eq!(s["what"], "pulse");
-                assert_eq!(s["pulse"], k - 1);
+                assert_eq!(s["pulse"], k - steps - 1);
                 assert_eq!(s["frames"], 1024 + 256, "{s}");
                 assert!(s["level_db"].is_number());
                 assert_eq!(

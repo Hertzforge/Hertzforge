@@ -15,20 +15,21 @@ KINDS = ('filled', 'left', 'never')
 _LISTS = {
     'random': {
         'filled': """
-            notes profile.abort_db profile.alarm_db profile.breakpoints.*.abort_db
+            control.composite notes profile.abort_db profile.alarm_db
+            profile.breakpoints.*.abort_db
             profile.breakpoints.*.alarm_db profile.breakpoints.*.freq_hz
             profile.breakpoints.*.psd_g2_hz profile.breakpoints.*.slope_db_oct
             schedule.full_level_s specification.document title
         """,
         'left': """
-            acquisition.fs_hz acquisition.n_avg acquisition.n_pts article control.composite
-            control.control_dof control.level_ramp_s control.soft_start_db
-            control.soft_start_relax_db control.weights.*.channel control.weights.*.weight
-            feasibility.crest_factor feasibility.moving_mass_lb.armature
-            feasibility.moving_mass_lb.drive_adapter feasibility.moving_mass_lb.fixturing
-            feasibility.moving_mass_lb.slip_table feasibility.moving_mass_lb.test_article
-            feasibility.shaker operator record.streams schedule.levels.*.db
-            schedule.levels.*.dwell_s schedule.mode specification.clause
+            acquisition.fs_hz acquisition.n_avg acquisition.n_pts article control.control_dof
+            control.level_ramp_s control.soft_start_db control.soft_start_relax_db
+            control.weights.*.channel control.weights.*.weight feasibility.crest_factor
+            feasibility.moving_mass_lb.armature feasibility.moving_mass_lb.drive_adapter
+            feasibility.moving_mass_lb.fixturing feasibility.moving_mass_lb.slip_table
+            feasibility.moving_mass_lb.test_article
+            feasibility.shaker operator profile.scale.by profile.scale.value record.streams
+            schedule.levels.*.db schedule.levels.*.dwell_s schedule.mode specification.clause
         """,
         'never': """
             control.coherence_floor control.damping control.drive_abort_vrms
@@ -44,13 +45,11 @@ _LISTS = {
         'filled': """
             notes profile.abort_db profile.alarm_db profile.label profile.rows.*.abort_db
             profile.rows.*.alarm_db profile.rows.*.freq_hz profile.rows.*.quantity
-            profile.rows.*.value schedule.full_level.seconds schedule.full_level.sweeps
-            schedule.levels_db schedule.per_level.seconds schedule.per_level.sweeps test.band_hz
-            test.direction test.dwell.cycles test.dwell.seconds test.dwell_mode test.end.cycles
-            test.end.duration_s test.end.seconds test.end.sweeps test.freq_hz test.kind
-            test.level_db test.rate.hz_per_s test.rate.law test.rate.oct_per_min test.settle_k
-            test.spacing test.start_hz test.steps_per_octave test.tracking_bw_hz
-            specification.document title
+            profile.rows.*.value schedule.holds.*.seconds schedule.holds.*.sweeps
+            schedule.levels_db test.band_hz test.direction test.dwell.cycles test.dwell.seconds
+            test.dwell_mode test.freq_hz test.kind test.level_db test.path test.rate.hz_per_s
+            test.rate.law test.rate.oct_per_min test.settle_k test.spacing test.start_hz
+            test.steps_per_octave test.tracking_bw_hz specification.document title
         """,
         'left': """
             acquisition.fs_hz acquisition.tick_ms article cola.enabled cola.volts_pk
@@ -60,8 +59,12 @@ _LISTS = {
             feasibility.moving_mass_lb.armature feasibility.moving_mass_lb.drive_adapter
             feasibility.moving_mass_lb.fixturing feasibility.moving_mass_lb.slip_table
             feasibility.moving_mass_lb.test_article feasibility.shaker metadata.*.key
-            metadata.*.label metadata.*.value operator record.streams schedule.mode
-            schedule.start_db specification.clause
+            metadata.*.label metadata.*.value operator profile.scale.by
+            profile.scale.value record.streams
+            schedule.full_level.seconds schedule.full_level.sweeps schedule.mode
+            schedule.per_level.seconds schedule.per_level.sweeps schedule.start_db
+            specification.clause test.end.cycles test.end.duration_s test.end.seconds
+            test.end.sweeps
         """,
         'never': """
             control.divergence_s control.fault_debounce_ticks control.law_budget
@@ -100,6 +103,7 @@ _LISTS = {
             synthesis.components.rows.*.freq_hz synthesis.components.rows.*.half_cycles
             synthesis.components.rows.*.polarity synthesis.components.rows.*.zeta
             synthesis.engine synthesis.max_gain_db_per_iter synthesis.max_iters synthesis.tol_db
+            target.scale.by target.scale.value
         """,
         'never': """
             control.law_budget control.law_misses control.max_gain_rise_db control.max_pulses
@@ -131,7 +135,8 @@ _LISTS = {
             feasibility.residual_disp_in feasibility.residual_velocity_ips feasibility.shaker
             gunfire.rounds gunfire.rounds_per_min identification.band_hz
             identification.duration_s identification.nfft metadata.*.key metadata.*.label
-            metadata.*.value operator record.streams schedule.advance schedule.mode
+            metadata.*.value operator pulse.scale.by pulse.scale.value record.streams
+            schedule.advance schedule.mode
             schedule.start_db spacing.compute_s spacing.cooling_s spacing.settling_s
             specification.clause train.count train.spacing_s
         """,
@@ -139,9 +144,9 @@ _LISTS = {
             control.coherence_floor control.divergence_pulses control.first_drive_ratio
             control.law_budget control.law_misses control.max_bin_rise_db
             control.max_peak_rise_db control.max_pulses identification.drive_vrms
-            identification.min_mean_coherence identification.review limits.drive_vpk_abort
-            limits.drive_vpk_ceiling limits.monitors.*.channel limits.monitors.*.kind
-            limits.monitors.*.peak_ceiling limits.monitors.*.unit limits.peak_accel_g
+            identification.level_db identification.min_mean_coherence
+            identification.review limits.drive_vpk_abort limits.drive_vpk_ceiling
+            limits.monitors.*.channel limits.monitors.*.kind limits.monitors.*.peak_ceiling limits.monitors.*.unit limits.peak_accel_g
             standard.name standard.overshoot_abort standard.tolerance_abort
         """,
     },

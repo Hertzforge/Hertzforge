@@ -544,6 +544,8 @@ pub struct MimoMixedService {
     pub(crate) floor_law: Option<Box<dyn MimoControlLaw + Send>>,
     pub(crate) floor_needs: Vec<MimoInput>,
     pub(crate) drive_full: Option<HermitianStack>,
+    /// The limit channel the drive in force was held to on each line, by its place.
+    pub(crate) held_by: Vec<Option<usize>>,
     pub(crate) floor_misses: u32,
     pub(crate) fill: Option<Box<dyn FillRule>>,
     pub(crate) floor_ref: Option<HermitianStack>,
@@ -782,6 +784,7 @@ impl MimoMixedService {
             floor_law: None,
             floor_needs: Vec::new(),
             drive_full: None,
+            held_by: Vec::new(),
             floor_misses: 0,
             fill: None,
             floor_ref: None,
@@ -942,6 +945,23 @@ impl MimoMixedService {
             }
         }
         Some((g, est.clean_mask()))
+    }
+
+    /// Each line the floor's drive in force is held down on: the limit channel that holds it, by
+    /// its place in the configuration, and what the channel's estimate reads over its ceiling,
+    /// dB (the random part, as the limit holds it). `None` off the clean lines. For a display.
+    pub fn limit_holds(&self) -> Vec<Option<(usize, f64)>> {
+        let Some(est) = self.est.as_ref() else {
+            return Vec::new();
+        };
+        let n = self.cfg.n();
+        (self.held_by.iter().enumerate())
+            .map(|(l, by)| {
+                let i = (*by).filter(|_| est.clean(l))?;
+                let over = est.get(l, n + i, n + i).re / self.cfg.limits[i].ceiling(l);
+                (over > 0.0 && over.is_finite()).then(|| (i, 10.0 * over.log10()))
+            })
+            .collect()
     }
 
     /// The floor law's reference: the floor plus every folded band (after
@@ -1476,6 +1496,30 @@ impl MimoMixedService {
             .ok_or_else(|| MimoMixedError::BadState("identify first".into()))?;
         let model = rows(&id.h, 0..self.cfg.n());
         Ok(crate::predict::predict(&self.cfg, &model)?)
+    }
+
+    /// How far under each limit channel's ceiling the floor leaves it at full level before any
+    /// limit acts, by line ([`guards::limit_margins`]): the drive is the model's inverse of the
+    /// floor's reference, with the bands the floor's law plays, held under the drives' ceilings.
+    /// Limit channels in setup order; empty before the identification.
+    pub fn limit_margins(&self) -> Vec<Vec<(f64, f64)>> {
+        let Some(id) = self.ident.as_ref().filter(|_| self.cfg.p() > 0) else {
+            return Vec::new();
+        };
+        let (n, q) = (self.cfg.n(), self.cfg.n() + self.cfg.p());
+        let Ok(mut d) = crate::predict::floor_drive(&self.cfg, &rows(&id.h, 0..n)) else {
+            return Vec::new();
+        };
+        let ceilings: Vec<f64> = self.cfg.drives.iter().map(|x| x.ceiling_vrms).collect();
+        hertzforge_mimo_random::guards::apply_ceilings(&mut d, self.band, self.df, &ceilings);
+        let ceiling = |i: usize, line: usize| self.cfg.limits[i].ceiling(line);
+        hertzforge_mimo_random::guards::limit_margins(
+            &rows(&id.h, n..q),
+            &d,
+            &ceiling,
+            self.band,
+            self.df,
+        )
     }
 
     /// The controls the floor would start outside its abort lines on, from the

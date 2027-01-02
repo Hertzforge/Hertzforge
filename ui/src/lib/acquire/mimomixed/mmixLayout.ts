@@ -6,7 +6,7 @@
  * against its reference and its alarm and abort lines), Residual (each control's autospectrum with
  * the tones out, against the floor's reference, with the cross terms), Tones (each tone's amplitude
  * and phase history per control, and each narrowband's level against its statement) and Drives
- * (each drive's spectrum, with the parts, drives and limits tables). The service draws seven
+ * (each drive's spectrum, with the parts, drives and limits tables). The service draws eight
  * quantities and no others: the identification, its coherence and the laws' values are not drawn,
  * so the identification is read in the Run card while the run holds for review.
  */
@@ -37,7 +37,7 @@ export const MMIX_PAGE_QUANTITIES: Record<MmixPageKind, MimoMixedQuantity[]> = {
 };
 
 /** The quantities a channel choice applies to: the service picks controls by channel for every plot, the drives' plot draws every drive. */
-export const MMIX_CHANNEL_QUANTITIES: readonly MimoMixedQuantity[] = ['control', 'residual', 'cross', 'tone_amplitude', 'tone_phase', 'band_level'];
+export const MMIX_CHANNEL_QUANTITIES: readonly MimoMixedQuantity[] = ['control', 'control_error', 'residual', 'cross', 'tone_amplitude', 'tone_phase', 'band_level'];
 
 /** Every quantity the service draws, in its order. */
 export const MMIX_QUANTITIES: readonly MimoMixedQuantity[] = MIMO_MIXED_QUANTITIES;
@@ -61,6 +61,7 @@ export const MMIX_SCREEN: PulseScreenSpec<MmixPageKind, MimoMixedQuantity> = {
 	pages: MMIX_PAGES,
 	plots: [
 		['control', { words: 'Control', help: "Each control's spectrum with the tones in, against the reference at the present level, with its alarm and abort lines.", group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort'] }],
+		['control_error', { words: 'Control Error', help: "How far each control's floor is from its reference, in dB, with its alarm and abort bands about 0, and each tone and narrowband at its frequency on the control furthest out. Where a limit is active, the limited channel's error takes the floor's place.", group: 'frequency', families: ['measured', 'reference', 'tolerance', 'abort', 'limit', 'other'] }],
 		['residual', { words: 'Residual', help: "Each control's autospectrum with the tones taken out, against the floor's reference, with the cross terms.", group: 'frequency', families: ['measured', 'reference', 'other'] }],
 		['cross', { words: 'Cross Terms', help: 'The magnitude of the cross spectrum of each pair of controls.', group: 'frequency', families: ['measured'] }],
 		['drive', { words: 'Drives', help: "Each drive's spectrum as played, tones in.", group: 'frequency', families: ['drive'] }],

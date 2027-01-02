@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core import project_details
 from ..core.report import is_banded
 from ..core.stored_rows import StoredRows, pieces
 from ..project import Project
@@ -55,6 +56,8 @@ if TYPE_CHECKING:                                    # pragma: no cover
 
     from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
+    from ..core.component import Component, Region
+    from ..core.component_map import ComponentMap
     from ..core.data import DataArray
     from ..core.data_index import Reference
     from ..core.derivation import DerivationRecord
@@ -85,11 +88,12 @@ STAMP = 'hertzforge_schema'
 #: an element shape set's elasticity in place of its stress; schema 9
 #: adds the article model; schema 10 adds the service life, the derivation
 #: record, the tailoring policy and the test series; schema 11 adds the
-#: element stress and the comparison of two. The schema grows by
+#: element stress and the comparison of two; schema 12 adds the component,
+#: the region and the map to a component. The schema grows by
 #: addition, and a file is stamped with the earliest version that holds
 #: everything in it, so an older build opens every file that does not need a
 #: later one.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -142,6 +146,11 @@ ENVIRONMENT_SCHEMA = 10
 #: the stamp of a file holding an element stress or a comparison of two
 #: (`core.element_stress`)
 ELEMENT_STRESS_SCHEMA = 11
+
+#: the stamp of a file holding a component, a region (`core.component`) or a
+#: map to a component (`core.component_map`):
+#: what a specification is written for, and a named set of channels
+COMPONENT_SCHEMA = 12
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -273,15 +282,11 @@ def mapped_files() -> list[str]:
 
 def is_run_file(path: str | os.PathLike) -> bool:
     """Whether `path` is a control run's converted project file: the
-    `<run name>.hforge` inside its own run folder, beside the folder's
-    `run.json` (`run_convert.default_output`). Nothing replaces it in
+    `<run name>.hforge` inside its own run folder, or a later one numbered
+    beside it (`run_folder.project_files`). Nothing replaces it in
     place while it is mapped, so it can be mapped on Windows too."""
-    path = os.path.abspath(os.fspath(path))
-    folder = os.path.dirname(path)
-    if os.path.basename(path) != os.path.basename(folder) + SUFFIX:
-        return False
-    from .run_folder import folder_of
-    return folder_of(folder) is not None
+    from .run_folder import MANIFEST, recorded_in
+    return os.path.basename(os.fspath(path)) != MANIFEST and recorded_in(path) is not None
 
 
 class MappedFileError(PermissionError):
@@ -1642,6 +1647,11 @@ class StreamedHistory:
         self.blocks: Callable[[], Iterable[StreamBlock]] = blocks
         self.dtype: np.dtype = np.dtype(dtype)
 
+    @property
+    def stored_bytes(self) -> int:
+        """What its samples and its time axis take in a file."""
+        return self.samples * (8 + self.header.num_records * self.dtype.itemsize)
+
 
 def save_streamed_history(history: StreamedHistory, group: h5py.Group) -> None:
     """Write a `StreamedHistory` into `group` in the layout `save_data`
@@ -1730,7 +1740,8 @@ def load_run_record(group: h5py.Group) -> RunRecord:
     for key in sorted(group.get('arrays', {})):
         sub = group['arrays'][key]
         arrays[str(sub.attrs['result'])] = {
-            str(sub[name].attrs['name']): sub[name][()] for name in sorted(sub)}
+            str(sub[name].attrs['name']): sub[name][()] for name in sorted(sub)
+            if name.isdecimal()}
     return RunRecord(text('manifest'), text('table'), text('setup'),
                      log=[json.loads(line) for line in lines if line],
                      end=text('end'), law=text('law'), law_file=law_file,
@@ -1863,8 +1874,8 @@ def _name_of(group: h5py.Group) -> str:
 
 def save_environment(environment: Environment, group: h5py.Group) -> None:
     """Write an `Environment` into `group`: its title as an attribute, its
-    notes, and its events and issued specifications as JSON, each one
-    UTF-8 string dataset."""
+    notes, its events and issued specifications as JSON, each one
+    UTF-8 string dataset, and what a component's environment rests on."""
     import h5py
 
     from ..core.canonical import canonical
@@ -1875,6 +1886,9 @@ def save_environment(environment: Environment, group: h5py.Group) -> None:
     group.create_dataset('notes', data=held['notes'], dtype=text)
     for name in ('events', 'specifications'):
         group.create_dataset(name, data=canonical(held[name]).decode('utf-8'), dtype=text)
+    if 'rests_on' in held:
+        group.create_dataset('rests_on', data=canonical(held['rests_on']).decode('utf-8'),
+                             dtype=text)
     _save_brought(environment, group)
 
 
@@ -1886,7 +1900,8 @@ def load_environment(group: h5py.Group) -> Environment:
     return _with_brought(Environment.from_dict({
         'title': title.decode('utf-8') if isinstance(title, bytes) else str(title),
         'notes': _text_in(group, 'notes'),
-        **{name: _json_in(group, name) for name in ('events', 'specifications')}}), group)
+        **{name: _json_in(group, name) for name in ('events', 'specifications', 'rests_on')
+           if name != 'rests_on' or name in group}}), group)
 
 
 def save_derivation(record: DerivationRecord, group: h5py.Group) -> None:
@@ -2005,9 +2020,10 @@ def _json_text(value: Any) -> str:
                       separators=(',', ':'))
 
 
-def save_plain(obj: TailoringPolicy | TestSeries, group: h5py.Group) -> None:
-    """Write a `TailoringPolicy` or a `TestSeries` into `group`: what it says
-    as one JSON text."""
+def save_plain(obj: TailoringPolicy | TestSeries | Component | Region | ComponentMap,
+               group: h5py.Group) -> None:
+    """Write a `TailoringPolicy`, a `TestSeries`, a `Component` or a `Region`
+    into `group`, or what a `ComponentMap` says beside its matrices: one JSON text."""
     import h5py
 
     group.create_dataset('held', data=_json_text(obj.as_dict()), dtype=h5py.string_dtype('utf-8'))
@@ -2026,6 +2042,38 @@ def load_test_series(group: h5py.Group) -> TestSeries:
     from ..core.test_series import TestSeries
 
     return _with_brought(TestSeries.from_dict(_json_in(group, 'held')), group)
+
+
+def load_component(group: h5py.Group) -> Component:
+    """Read a `Component` written by `save_plain`."""
+    from ..core.component import Component
+
+    return _with_brought(Component.from_dict(_json_in(group, 'held')), group)
+
+
+def load_region(group: h5py.Group) -> Region:
+    """Read a `Region` written by `save_plain`."""
+    from ..core.component import Region
+
+    return _with_brought(Region.from_dict(_json_in(group, 'held')), group)
+
+
+def save_component_map(made: ComponentMap, group: h5py.Group) -> None:
+    """Write a `ComponentMap` into `group`: what it says as one JSON text, and
+    each band's matrix, with what it holds beside it, as a numeric dataset
+    under the name the text gives it."""
+    save_plain(made, group)
+    for name, matrix in made.arrays().items():
+        _write_array(group, name, matrix)
+
+
+def load_component_map(group: h5py.Group) -> ComponentMap:
+    """Read a `ComponentMap` written by `save_component_map`."""
+    from ..core.component_map import ARRAYS, ComponentMap
+
+    held = _json_in(group, 'held')
+    arrays = {name: _read_array(group[name]) for name in group if name.startswith(ARRAYS)}
+    return _with_brought(ComponentMap.from_dict(held, arrays), group)
 
 
 def load_scan(group: h5py.Group) -> Geometry:
@@ -2049,6 +2097,8 @@ def load_scan(group: h5py.Group) -> Geometry:
 def _savers():
     from ..core.article_model import ArticleModel
     from ..core.channel_table import ChannelTable
+    from ..core.component import Component, Region
+    from ..core.component_map import ComponentMap
     from ..core.data import DataArray, TimeComparison
     from ..core.derivation import DerivationRecord
     from ..core.element_shapes import ElementShapeSet
@@ -2076,6 +2126,9 @@ def _savers():
             (ArticleModel, 'article_model', save_article_model),
             (TailoringPolicy, 'tailoring_policy', save_plain),
             (TestSeries, 'test_series', save_plain),
+            (Component, 'component', save_plain),
+            (Region, 'region', save_plain),
+            (ComponentMap, 'component_map', save_component_map),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
@@ -2115,7 +2168,10 @@ _LOADERS = {'geometry': load_geometry,
             'derivation': load_derivation,
             'article_model': load_article_model,
             'tailoring_policy': load_tailoring_policy,
-            'test_series': load_test_series}
+            'test_series': load_test_series,
+            'component': load_component,
+            'region': load_region,
+            'component_map': load_component_map}
 
 
 def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
@@ -2154,6 +2210,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
+        `COMPONENT_SCHEMA` when any is a component, a region or a map to
+        a component, otherwise
         `ELEMENT_STRESS_SCHEMA` when any is an element stress or a comparison
         of two, otherwise `ENVIRONMENT_SCHEMA` when any is an environment, a
         derivation record, a tailoring policy or a test series, otherwise
@@ -2167,6 +2225,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if kinds & {'component', 'region', 'component_map'}:
+        return COMPONENT_SCHEMA
     if kinds & {'element_stress', 'stress_comparison'}:
         return ELEMENT_STRESS_SCHEMA
     if kinds & {'environment', 'derivation', 'tailoring_policy', 'test_series'}:
@@ -2406,6 +2466,85 @@ def object_sizes(path: str | os.PathLike) -> dict[str, tuple[str, int]]:
         return {} if kind is None else {'': (kind, stored(f[kind]))}
 
 
+def _tests_in(f: h5py.File) -> list[dict[str, Any]] | None:
+    """The project's tests as the file keeps them, None for a file saved before it did."""
+    if 'tests' not in f:
+        return None
+    import json
+
+    raw = f['tests'][()]
+    return json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+
+
+#: the attribute that marks a file a run folder was converted to, and nobody saved since
+CONVERTED_FROM = 'converted_from'
+
+
+def run_file_says(path: str | os.PathLike) -> tuple[str | None, dict[str, bool]]:
+    """What a run's project file says without an object loaded: the state of the folder it was
+    converted from, None for one a person saved since or an earlier build converted, and the
+    `run_uid` of each run it holds with whether that run had ended."""
+    with open_hdf5(path) as f:
+        # listed whole first: h5py's lock is held while its values are gone through, and an error
+        # on the way would keep it as long as the error is kept
+        mark = f.attrs.get(CONVERTED_FROM)
+        held = [group.attrs for group in list(f.get('objects', {}).values())
+                if group.attrs.get('kind') == 'run_record']
+        return None if mark is None else str(mark), {
+            str(each.get('run_uid', '')): bool(each.get('complete')) for each in held}
+
+
+#: how many objects `glance` goes through to count the runs among them. A file of more says its
+#: counts itself (`COUNTS`), since each object asked costs near a millisecond
+MOST_GLANCED = 200
+#: the attribute with those counts
+COUNTS = 'counts'
+
+
+def glance(path: str | os.PathLike) -> dict[str, Any]:
+    """What a project file says it is, with no object loaded: its `title`
+    and how many `runs` (run records) and `tests` it holds. `tests` is None
+    for a file that keeps none, and all are None for one that holds a
+    single object, or is of another format, which would have to be read to
+    say. `id` is the project's own, None where the file has none. `runs` is None too for a file of many objects that an earlier build
+    saved, which does not say how many are runs.
+
+    Raises
+    ------
+    ValueError
+        For a damaged file, one written by a newer Hertzforge, or one that
+        Hertzforge did not write.
+    """
+    import json
+
+    import h5py
+
+    out: dict[str, Any] = {'title': None, 'id': None, 'runs': None, 'tests': None}
+    if not h5py.is_hdf5(path):
+        if str(path).lower().endswith(SUFFIX):
+            raise ValueError(f'it is not a Hertzforge file, though its name ends in {SUFFIX}')
+        return out
+    with open_hdf5(path) as f:
+        if 'objects' not in f or 'test_name' not in f.attrs:
+            if str(path).lower().endswith(SUFFIX) and not any(kind in f for kind in _LOADERS):
+                raise ValueError('it holds nothing Hertzforge wrote')
+            return out
+        if int(f.attrs.get(STAMP, 0)) > SCHEMA_VERSION:
+            raise ValueError(f'it was written by a newer Hertzforge (schema '
+                             f'{int(f.attrs[STAMP])}; this build reads up to {SCHEMA_VERSION})')
+        out['title'] = str(f.attrs['test_name'])
+        if 'details' in f:
+            out['id'] = project_details.id_in(json.loads(f['details'].asstr()[()]))
+        if COUNTS in f.attrs:
+            return {**out, **json.loads(f.attrs[COUNTS])}
+        tests = _tests_in(f)
+        out['tests'] = None if tests is None else len(tests)
+        if len(f['objects']) <= MOST_GLANCED:
+            out['runs'] = sum(str(group.attrs['kind']) == 'run_record'
+                              for group in list(f['objects'].values()))
+        return out
+
+
 def _write_reference(group: h5py.Group, reference: Reference,
                      folder: str) -> None:
     """An object held by reference: where the file is, relative to the
@@ -2503,7 +2642,10 @@ def save_test(path: str | os.PathLike, name: str,
               references: Mapping[str, Reference] | None = None,
               before: Callable[[str], None] | None = None,
               display_units: str | None = None,
-              made_from: Mapping[str, Any] | None = None) -> None:
+              made_from: Mapping[str, Any] | None = None,
+              details: Mapping[str, Any] | None = None,
+              tests: Sequence[Mapping[str, Any]] | None = None,
+              converted_from: str | None = None) -> None:
     """Save a whole test, every named object, to one .hforge file.
 
     Objects go in numbered groups with the name as an attribute, so a
@@ -2526,7 +2668,11 @@ def save_test(path: str | os.PathLike, name: str,
     without, schema 1. `before` is called with the finished file just before
     it takes the place of the old one, and stops that by raising
     (`io.atomic.replacing`). `display_units` names the unit system the project
-    was shown in when it was saved, to show it in again.
+    was shown in when it was saved, to show it in again. `details` is what
+    the project says of its article and its operator (`Project.details`),
+    and `tests` its tests, each with its runs (`Project.tests`).
+    `converted_from` marks a file a run folder was converted to with the
+    folder's state then.
     """
     import h5py
 
@@ -2534,7 +2680,11 @@ def save_test(path: str | os.PathLike, name: str,
           h5py.File(partial, 'w') as f, compressed(compress)):
         save_test_into(f, name, objects, active_geometry, project_type,
                        object_groups, provenance, data_index, references, projections,
-                       display_units, made_from)
+                       display_units, made_from, details, tests)
+        if converted_from:
+            # what of a run folder the file was converted from (`run_folder.state`). No save of a
+            # project writes it, so a file that has it holds what the conversion wrote
+            f.attrs[CONVERTED_FROM] = converted_from
 
 
 def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
@@ -2546,7 +2696,9 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
                    references: Mapping[str, Reference] | None = None,
                    projections: Sequence[Mapping[str, Any]] | None = None,
                    display_units: str | None = None,
-                   made_from: Mapping[str, Any] | None = None) -> None:
+                   made_from: Mapping[str, Any] | None = None,
+                   details: Mapping[str, Any] | None = None,
+                   tests: Sequence[Mapping[str, Any]] | None = None) -> None:
     """`save_test` into an open, empty HDF5 file (see `save_into`).
     References are written relative to the folder the file is in."""
     references = dict(references or {})
@@ -2590,10 +2742,29 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
 
         f.create_dataset('made_from', data=json.dumps(dict(made_from)),
                          dtype=h5py.string_dtype('utf-8'))
+    if details:
+        # what the project says of its article and its operator, written only when it says
+        # something. A dataset, since the notes have no limit and an attribute has
+        import h5py
+
+        f.create_dataset('details', data=json.dumps(dict(details)),
+                         dtype=h5py.string_dtype('utf-8'))
+    if tests:
+        # the project's tests by the names of their objects, written only when there is one
+        import h5py
+
+        f.create_dataset('tests', data=json.dumps(list(tests)),
+                         dtype=h5py.string_dtype('utf-8'))
     container = f.create_group('objects')
     folder = (os.path.dirname(os.path.abspath(f.filename))
               if f.driver != 'core' else '')
     names = [*objects, *(name for name in references if name not in objects)]
+    if len(names) > MOST_GLANCED:
+        # what a list of recent files says of it, which would take seconds to count
+        f.attrs[COUNTS] = json.dumps({
+            'runs': sum((references[each].kind if each in references
+                         else _saver_for(objects[each])[0]) == 'run_record' for each in names),
+            'tests': len(tests) if tests else None})
     for i, obj_name in enumerate(names):
         group = container.create_group(f'{i:04d}')
         group.attrs['name'] = obj_name
@@ -2762,6 +2933,11 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
         if 'made_from' in f:
             raw = f['made_from'][()]
             made_from = json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+        details = {}
+        if 'details' in f:
+            raw = f['details'][()]
+            details = json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+        tests = _tests_in(f)
         for each in ('test_name', 'active_geometry', 'project_type'):
             _words_in(f.attrs, each, 'the project')
         project = Project(f.attrs['test_name'], objects,
@@ -2772,7 +2948,7 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                           provenance=json.loads(f.attrs['provenance']),
                           data_index=indexed,
                           projections=json.loads(f.attrs.get('projections', '[]')),
-                          made_from=made_from)
+                          made_from=made_from, details=details, tests=tests)
         project.shown_in(f.attrs.get('display_units'))
         if VDYN_STAMP in f.attrs:
             _group_histories_by_origin(project, list(objects))

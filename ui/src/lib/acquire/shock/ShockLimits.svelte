@@ -95,7 +95,7 @@
 				</table>
 				<Findings items={Object.entries(E).filter(([k]) => k.startsWith('limits.monitors.') && k.endsWith('.channel')).flatMap(([, v]) => v).map((message) => ({ level: 'error' as const, message }))} />
 			{:else}
-				<p class="aq-muted aq-small">None. A monitored channel over its ceiling aborts the run.</p>
+				<p class="aq-muted aq-small">None. A monitored channel over its ceiling holds the next pulse down to it.</p>
 			{/if}
 		</section>
 	</div>
@@ -111,7 +111,7 @@
 		{#if f.enabled}
 			<div class="aq-group">
 				<h3>Shaker Record</h3>
-				<textarea class="field mono rec" rows="6" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="shock-shaker"></textarea>
+				<textarea class="field mono rec" rows="8" bind:value={f.shaker_text} disabled={locked} aria-label="Shaker record" placeholder="Paste the shaker record, or load it from a file." data-testid="shock-shaker"></textarea>
 				<label class="btn sm ghost file">Load From File<input type="file" accept=".json,application/json" disabled={locked} onchange={loadShaker} /></label>
 				<Findings items={errs('feasibility.shaker').map((message) => ({ level: 'error' as const, message }))} />
 			</div>
@@ -171,7 +171,7 @@
 		margin-top: var(--sp-2);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

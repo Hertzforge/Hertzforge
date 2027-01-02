@@ -115,8 +115,9 @@ computation, never a measurement.
 
 ### Schedule and Identification
 
-- **Levels.** The ladder climbs from its first level to full level, 0 dB. The usual ladder is
-  -12, -9, -6, -3, -1.5 and 0 dB: 3 dB steps with a half step before full level.
+- **Levels.** The ladder climbs from its first level to full level, 0 dB. A new setup
+  starts with the Default Levels of the Configure screen, -12, -9, -6, -3 and 0 dB unless you
+  change them. Any rising levels are allowed.
 - **Firing.** Automatic fires each pulse once the time between pulses has passed; Manual waits for
   you to press **Fire**. In both, the ladder alone sets the level.
 - **Pulses a level.** A level below full level moves on at its first passing pulse; a level that
@@ -355,6 +356,11 @@ draws, and the control dock beside them. Its pages to start with:
   coherence, and the reachable floors.
 - **Law**: the law's named values on its last call.
 
+**Control Error**, from **+ Plot**, draws each control's SRS error in dB about a flat target, with the
+tolerance above and below it (an SRS target). With more than four controls it draws the four furthest
+out; pick a control to see that one. Limit channels here stop a run on their peak and do not shape the
+drives by frequency, so none is drawn.
+
 The dock holds the Run card (the verbs, Fire in the manual mode, and the acknowledgement when the run
 holds for one), the level card (the law, the ladder, the floors before the first pulse, the end),
 the verdict grid, the pulse in detail and the station. A page opens in a window of its own for
@@ -374,8 +380,8 @@ failing disk is a notice on the screen and an entry in the log, and the run goes
 written however the run ends. `docs/run-folder.md`, "What a MIMO Shock Run Saves", lists every
 file.
 
-The run card names the folder from arm on. Once the run has ended, **Open in Analysis** converts it
-into a project and opens it in the Shock workspace: the time histories of every shot, each
+The run card names the folder from arm on. Once the run has ended it is
+added to the open project, and **Open in Analysis** shows it there: the time histories of every shot, each
 control's target SRS as a shock specification (or a classical target as a transient
 specification), each pulse's SRS, the identification's transfer function matrix and coherence,
 and the run record with the setup, the log and the outcome. **Copy Folder Path** puts the folder's

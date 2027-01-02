@@ -309,6 +309,12 @@ async fn mimo_shock_srs_on_the_linear_plant_reaches_full_level_passes() {
         "shock-linear-4x4",
     );
     let id = configure(&mut c, cfg).await;
+    c.ok(
+        "mimo_shock.subscribe",
+        json!({"rate_hz": 5, "plots": [{"id": "err", "quantity": "control_error"},
+                                        {"id": "two", "quantity": "control_error", "channel": 2}]}),
+    )
+    .await;
     c.ok("mimo_shock.start", json!({})).await;
     let end = wait_end(&mut c, &id).await;
     let rows = rows(&mut c).await;
@@ -321,6 +327,60 @@ async fn mimo_shock_srs_on_the_linear_plant_reaches_full_level_passes() {
     assert!(full_passes >= 3);
     let srs = &rows[0]["controls"][0]["srs"];
     assert!(srs["worst_err_db"].is_number() && srs["bands"].as_u64().unwrap() > 10);
+
+    // The control error of the last pulse: each control's largest is its row's, in dB.
+    let last = rows.last().unwrap();
+    let i = c
+        .wait_for(
+            "the last pulse's control error",
+            Duration::from_secs(10),
+            |e| {
+                e.topic() == "mimo_shock.data"
+                    && e.data()["pulses"]["fired"] == rows.len()
+                    && e.data()["plots"][0]["views"][0].is_object()
+            },
+        )
+        .await;
+    let e = &c.events[i];
+    support::schema::Schema::load().assert_valid(e.data(), Some("mimoShockData"));
+    let series = |plot: usize| {
+        e.data()["plots"][plot]["views"][0]["series"]
+            .as_array()
+            .unwrap()
+    };
+    let names = |plot: usize| -> Vec<&str> {
+        series(plot)
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect()
+    };
+    let about = ["Target", "Alarm high", "Alarm low"];
+    assert_eq!(
+        names(0)[..4],
+        ["Control 1", "Control 2", "Control 3", "Control 4"]
+    );
+    assert_eq!(
+        names(0)[4..],
+        about,
+        "one tolerance, and no abort by frequency"
+    );
+    assert_eq!(names(1), ["Control 2", "Target", "Alarm high", "Alarm low"]);
+    let y = |s: &Value| {
+        let y = e.decoded.as_ref().unwrap().array(&s["y"]).unwrap();
+        y.to_f64()
+    };
+    for (at, db) in [(4, 0.0), (5, 3.0), (6, -3.0)] {
+        assert!(y(&series(0)[at]).iter().all(|y| (y - db).abs() < 1e-9));
+    }
+    for (k, row) in last["controls"].as_array().unwrap().iter().enumerate() {
+        let y = y(&series(0)[k]);
+        let worst = y
+            .iter()
+            .fold(0.0f64, |w, e| if e.abs() > w.abs() { *e } else { w });
+        let said = row["srs"]["worst_err_db"].as_f64().unwrap();
+        println!("control error at worst {worst:.3} dB, the row's {said}");
+        assert!((worst - said).abs() < 0.006, "{worst} against {said}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

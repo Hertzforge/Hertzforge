@@ -56,6 +56,15 @@ def test_what_the_writer_refuses_the_schema_refuses(change, field):
     assert errors, f'a record with a bad {field} was accepted'
 
 
+def test_a_correction_may_keep_its_rate_and_how_its_gain_moves():
+    record = copy.deepcopy(GOLDEN)
+    record['station']['rate_hz'] = 46875
+    record['corrections'][0].update(rate_hz=46875, gain_per_hz=-2.42e-7)
+    _validator().validate(record)
+    record['corrections'][0]['rate_hz'] = 0
+    assert not _validator().is_valid(record)
+
+
 @pytest.mark.parametrize('path', SPECS, ids=lambda p: p.name)
 def test_the_specifications_that_ship_are_valid(path):
     assert SPECS, 'no specification files found'

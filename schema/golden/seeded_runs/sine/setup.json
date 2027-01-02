@@ -373,7 +373,8 @@
       "peak_disp_pp_in": 0.0000652
     },
     "test_s": 3.7,
-    "identification_s": 32,
+    "identification_s": 8,
+    "identification_g_rms": 0.0212,
     "call_budget_s": 0.0250244,
     "stop_ramp_db_per_s": 120,
     "safe_stop_s": 1.116,

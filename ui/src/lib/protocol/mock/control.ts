@@ -24,6 +24,9 @@
  */
 
 import type {
+	AboveSpec,
+	AppliedScale,
+	SpecScale,
 	AgentSeatState,
 	Alarm,
 	BandDb,
@@ -36,6 +39,7 @@ import type {
 	DataSource,
 	Derived,
 	FeasibilityVerdict,
+	IdentificationReview,
 	Grid,
 	LadderMode,
 	LiveChannel,
@@ -78,6 +82,7 @@ import type {
 	ValidationReport,
 	View
 } from '../types';
+import { controlErrorView, errorOf, limitAt } from './controlError';
 import { MockConnection, MockError, type MockMethod, type MockServer } from './socket';
 import { checksLogText, mockChecks, withChecks } from './prerun';
 import { createShockMock } from './shock';
@@ -109,6 +114,7 @@ import {
 	WORKMANSHIP_SPEC,
 	type Breakpoints
 } from './synth';
+import { spectrogram, timeWindow, windowOf } from './history';
 
 export interface ControlServerOptions {
 	/** Run seconds per real second for `random.*` runs (1 = real time). */
@@ -220,8 +226,8 @@ const MAX_LOOPS_PER_FRAME = 20;
 const GATE_S = 0.5;
 const SOFT_START_DEFAULT_S = 5;
 /** What `random.subscribe` offers (PROTOCOL.md, "Live Data Subscriptions"). */
-const QUANTITIES = ['control', 'drive', 'response', 'time', 'coherence', 'readings'] as const;
-const WITH_CHANNELS = new Set<string>(['response', 'time']);
+const QUANTITIES = ['control', 'control_error', 'drive', 'response', 'time', 'spectrogram', 'frf', 'coherence', 'readings'] as const;
+const WITH_CHANNELS = new Set<string>(['response', 'time', 'spectrogram']);
 
 /** The protocol's control defaults (PROTOCOL.md, "Random Test Configuration"). */
 const CONTROL_DEFAULTS = {
@@ -297,7 +303,7 @@ function dt9837Devices(card: boolean, emulator: boolean): Dt9837Device[] {
 		timing_family: null,
 		inputs: [0, 1, 2, 3].map((k) => ({ id: `${id}/ai${k}`, label: `ai${k}` })),
 		outputs: [{ id: `${id}/ao0`, label: 'ao0' }],
-		experimental: !simulated
+		experimental: false
 	});
 	return [...(card ? [dev('DT9837A-1', '1D2E3F4A', false)] : []), ...(emulator ? [dev('DT9837A-EMU', 'EMU0001', true)] : [])];
 }
@@ -402,7 +408,7 @@ function subscribe(params: Record<string, unknown>): RandomSubscribeResult {
 		seen.add(p.id as string);
 		if (!quantities.includes(p.quantity as (typeof QUANTITIES)[number])) bad(`${at}.quantity`, `"quantity" is one of ${quantities.join(', ')}.`);
 		const quantity = p.quantity as SubscribePlot['quantity'];
-		const out: SubscribePlot = { id: p.id as string, quantity };
+		const out: SubscribePlot = { id: p.id as string, quantity, ...windowOf(quantity, p.window_s, (m) => bad(`${at}.window_s`, m)) };
 		if (WITH_CHANNELS.has(quantity)) {
 			const ch = p.channels ?? 'all';
 			const ok = ch === 'all' || ch === 'control' || ch === 'limited' || (Array.isArray(ch) && ch.every((x) => Number.isInteger(x) && x >= 0) && new Set(ch).size === ch.length);
@@ -419,13 +425,24 @@ function subscribe(params: Record<string, unknown>): RandomSubscribeResult {
 	return { default: false, rate_hz: rate as number, plots, quantities };
 }
 
-function resolveProfile(config: RandomConfig): Resolved {
+/** What a scale multiplies the PSD by, 1 with none; a size the service refuses scales nothing. */
+function psdFactor(scale: SpecScale | null | undefined): number {
+	if (!scale || !scaleInRange(scale)) return 1;
+	return scale.by === 'db' ? 10 ** (scale.value / 10) : scale.by === 'psd' ? scale.value : scale.value ** 2;
+}
+
+/** 0.001x to 4x on g RMS, the same said of the PSD and in dB. */
+const SCALE_RANGE = { g_rms: [0.001, 4], psd: [1e-6, 16], db: [-60, 12] } as const;
+const scaleInRange = ({ by, value }: SpecScale) => value >= SCALE_RANGE[by][0] && value <= SCALE_RANGE[by][1];
+
+/** The profile as the run uses it: each anchor scaled, a slope row unchanged. */
+function resolveProfile(config: RandomConfig, factor = psdFactor(config.profile.scale)): Resolved {
 	const rows = config.profile.breakpoints;
 	const alarmDefault = config.profile.alarm_db ?? [3, 3];
 	const abortDefault = config.profile.abort_db ?? [6, 6];
 	const anchors: [number, number][] = [];
 	for (const row of rows) {
-		if (row.psd_g2_hz !== undefined) anchors.push([row.freq_hz, row.psd_g2_hz]);
+		if (row.psd_g2_hz !== undefined) anchors.push([row.freq_hz, row.psd_g2_hz * factor]);
 		else {
 			const [f0, p0] = anchors[anchors.length - 1];
 			anchors.push([row.freq_hz, p0 * (row.freq_hz / f0) ** ((row.slope_db_oct ?? 0) / (10 * Math.log10(2)))]);
@@ -522,7 +539,7 @@ function simModelsOf(v: unknown): SimulatorChoice {
 export interface Selection {
 	kind: StationKind;
 	devices: string[];
-	/** A physical DT9837A or LAN-XI module was selected with the operator's acknowledgment that it is experimental. */
+	/** A physical LAN-XI module was selected with the operator's acknowledgment that it is experimental. */
 	acknowledged?: boolean;
 	/** How several LAN-XI modules keep time. */
 	ptp?: PtpChoice;
@@ -674,6 +691,12 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 		if (band && band[0] === 0 && band[1] === 0) errors.push(item('band_zero', `${field} is [0, 0]: every line is outside it on every loop`, { field }));
 	}
 
+	const scaled = config.profile.scale;
+	if (scaled && !scaleInRange(scaled)) {
+		const [lo, hi] = SCALE_RANGE[scaled.by];
+		errors.push(item('out_of_range', `profile.scale.value is ${scaled.value}; it runs from ${lo} to ${hi}${scaled.by === 'db' ? ' dB' : ' times'}`, { field: 'profile.scale.value' }));
+	}
+
 	// schedule
 	const levels = config.schedule.levels ?? [];
 	if (levels.length === 0) errors.push(item('levels_empty', 'the level schedule is empty', { field: 'schedule.levels' }));
@@ -688,6 +711,18 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	const lastLevel = levels.length - 1;
 	if (lastLevel > 0 && levels[lastLevel].dwell_s !== undefined && levels[lastLevel].dwell_s !== null) {
 		warnings.push(item('last_dwell_ignored', `level ${lastLevel} (${levels[lastLevel].db} dB) is full level, which is held for full_level_s; its dwell_s is not used`, { field: `schedule.levels.${lastLevel}.dwell_s` }));
+	}
+	const readable = bp.length > 0 && bp[0].psd_g2_hz !== undefined && levels.length > 0;
+	const above = readable ? aboveSpecOf(config) : undefined;
+	const scale = readable ? appliedScale(config) : undefined;
+	if (scale && scale.db > 0) warnings.push(item('scale_above_spec', `${scale.message}${scale.by === 'db' ? ` Did you mean -${scale.value} dB?` : ''}`, { field: 'profile.scale.value' }));
+	if (above) {
+		const full = round(specRms(resolveProfile(config).anchors), 3);
+		levels.forEach((l, i) => {
+			if (l.db <= 0) return;
+			const g = round(full * 10 ** (l.db / 20), 3);
+			warnings.push(item('level_above_spec', `+${l.db} dB is above the test spec${scale ? ' as scaled' : ''}: ${g} g RMS, where the spec is ${full} g RMS. Did you mean -${l.db} dB?`, { field: `schedule.levels.${i}.db` }));
+		});
 	}
 	if (config.schedule.mode === 'auto') {
 		range('schedule.full_level_s', config.schedule.full_level_s, (v) => v > 0, 'an auto schedule holds full level for some time: it runs from above 0 to 86400 s');
@@ -789,8 +824,50 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 			displacement_rms_mil: round(k.displacement, 2),
 			band_hz: band,
 			grid,
-			control_channels: controlRows.map((r) => r.index)
+			control_channels: controlRows.map((r) => r.index),
+			...(scale ? { scale } : {}),
+			...(above ? { above_spec: above } : {})
 		}
+	};
+}
+
+/** The scale on the test spec with the spec before and after it, as the service answers it. */
+function appliedScale(config: RandomConfig): AppliedScale | undefined {
+	const scale = config.profile.scale;
+	if (!scale || psdFactor(scale) === 1) return undefined;
+	const [before, after] = [resolveProfile(config, 1).anchors, resolveProfile(config).anchors];
+	const db = round(10 * Math.log10(psdFactor(scale)), 3);
+	const [spec_grms_g, grms_g] = [round(specRms(before), 3), round(specRms(after), 3)];
+	const signed = `${db > 0 ? '+' : ''}${round(db, 2)} dB`;
+	const how = scale.by === 'db' ? signed : `${scale.value}x on ${scale.by === 'psd' ? 'PSD' : 'g RMS'} (${signed})`;
+	return {
+		by: scale.by,
+		value: scale.value,
+		db,
+		spec_grms_g,
+		grms_g,
+		rows: before.map(([freq_hz, spec_g2_hz], i) => ({ freq_hz, spec_g2_hz, g2_hz: after[i][1] })),
+		message: `Scaled ${how}: ${grms_g} g RMS, where the test spec is ${spec_grms_g} g RMS.`
+	};
+}
+
+/** How far the run's highest level goes over the test spec, as the service answers it. */
+function aboveSpecOf(config: RandomConfig): AboveSpec | undefined {
+	const top = Math.max(...config.schedule.levels.map((l) => l.db));
+	const scaleDb = 10 * Math.log10(psdFactor(config.profile.scale));
+	const total = round(top + scaleDb, 3);
+	if (!(total > 0 || top > 0)) return undefined;
+	// Under the spec as entered, a level over 0 dB is still over the spec as scaled.
+	const [db, spec] = total > 0 ? [total, resolveProfile(config, 1)] : [top, resolveProfile(config)];
+	const spec_grms_g = round(specRms(spec.anchors), 3);
+	const grms_g = round(specRms(spec.anchors) * 10 ** (db / 20), 3);
+	const wrong = top > 0 ? top : config.profile.scale?.by === 'db' ? config.profile.scale.value : null;
+	return {
+		db,
+		spec_grms_g,
+		grms_g,
+		message: `This run goes to ${grms_g} g RMS, ${round(db, 2)} dB above the test spec${total > 0 ? '' : ' as scaled'} of ${spec_grms_g} g RMS.`,
+		...(wrong !== null ? { question: `Did you mean -${wrong} dB?` } : {})
 	};
 }
 
@@ -853,6 +930,7 @@ interface RandomRun {
 	config: RandomConfig;
 	ctl: Control;
 	derived: Derived;
+	aboveSpecConfirmed?: boolean;
 	state: RandomRunState;
 	phase: RandomPhase;
 	mode: LadderMode;
@@ -883,10 +961,14 @@ interface RandomRun {
 	loopAcc: number;
 	coherence: number;
 	overload: Set<number>;
+	/** What the identification predicts of the test, once it is done. */
+	review?: IdentificationReview;
 	alarmLines: number;
 	abortLines: number;
 	worstAlarmDb: number;
 	controlPsd: Float64Array | null;
+	/** The limited channel holding each line down (0 where none does), and how far it is from its limit, dB. */
+	held?: { channel: Int32Array; db: Float64Array };
 	drivePsd: Float64Array | null;
 	controlRms: number | null;
 	driveRms: number | null;
@@ -1440,14 +1522,14 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			return {
 				kind: 'dt9837',
 				title: 'DT9837A',
-				experimental: true,
+				experimental: false,
 				available: false,
 				unavailable: { reason: 'dt9837_driver_unavailable', message: 'The DT9837A driver is not installed on this computer, so no DT9837A can be used.' },
 				scanned_unix: null,
 				devices: []
 			};
 		}
-		return { kind: 'dt9837', title: 'DT9837A', experimental: true, available: true, unavailable: null, scanned_unix: scannedAt, devices: dtScan };
+		return { kind: 'dt9837', title: 'DT9837A', experimental: false, available: true, unavailable: null, scanned_unix: scannedAt, devices: dtScan };
 	}
 
 	function lanxiStation(): LanxiStation {
@@ -1470,7 +1552,17 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		};
 	}
 
-	function selected(): StationSelected {
+	/** As the service offers them: a DT9837A and the simulator the usual ones, NI its module's ladder, LAN-XI those its modules share. */
+	function ratesOffered(): number[] {
+		if (selection.kind === 'ni') return [25, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1].map((n) => 51200 / n);
+		if (selection.kind !== 'lanxi') return [1024, 2048, 4096, 8192, 12800, 16384, 25600, 51200];
+		const each = (scanOf('lanxi') as LanxiDevice[]).filter((d) => selection.devices.includes(d.id)).map((d) => d.sample_rates_hz);
+		return (each[0] ?? []).filter((r) => each.every((o) => o.includes(r))).sort((a, b) => a - b);
+	}
+
+	const selected = (): StationSelected => ({ ...chosenStation(), sample_rates_hz: ratesOffered() });
+
+	function chosenStation(): StationSelected {
 		if (selection.kind === 'sim') return { kind: 'sim', devices: [], class: 'sim', source: 'SIM', inputs: simInputs, outputs: simOutputs, timing_family: null, simulator: { ...simModels } };
 		if (selection.kind === 'dt9837' || selection.kind === 'lanxi') {
 			const on = scanOf(selection.kind).filter((x) => selection.devices.includes(x.id));
@@ -1484,7 +1576,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				inputs: count('inputs'),
 				outputs: count('outputs'),
 				timing_family: null,
-				experimental: real,
+				experimental: real && selection.kind === 'lanxi',
 				acknowledged_experimental: !!selection.acknowledged,
 				...(selection.ptp ? { ptp: { master: selection.devices[0], ...selection.ptp } } : {})
 			};
@@ -1609,6 +1701,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			clock: r.clock,
 			mode: r.mode,
 			levels_db: r.config.schedule.levels.map((l) => l.db),
+			...(r.derived.scale ? { spec_scale_db: r.derived.scale.db } : {}),
 			level_db: driving ? round(r.phase === 'sysid' || r.phase === 'coherence_gate' ? r.ctl.pretest.level_db : r.target, 2) : null,
 			full_level_s: r.config.schedule.full_level_s,
 			elapsed_s: r.t === null ? null : round(r.t, 2),
@@ -1617,6 +1710,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			alarm: r.alarmLines > 0 || r.overload.size > 0,
 			feasibility: r.feasibility,
 			end: r.end,
+			...(r.review ? { review: r.review } : {}),
 			...(r.record ? { record: { ...r.record } } : {})
 		};
 	}
@@ -1624,7 +1718,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	/** Send `random.state` when anything the run bar shows has changed. */
 	function stateChanged(force = false) {
 		const state = stateOf(random);
-		const key = JSON.stringify([state.run_id, state.state, state.phase, state.mode, state.level_db, state.alarm, state.end, state.feasibility, state.clock, state.record]);
+		const key = JSON.stringify([state.run_id, state.state, state.phase, state.mode, state.level_db, state.alarm, state.end, state.feasibility, state.clock, state.record, state.review]);
 		if (!force && key === lastStateKey) return;
 		lastStateKey = key;
 		broadcast('random.state', state as unknown as Record<string, unknown>);
@@ -1735,15 +1829,13 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			r.feasibility = { verdict: 'not_evaluated', message: 'No shaker was given, so the profile was not checked against shaker ratings.' };
 		}
 		if (ack !== undefined) addLog('override', `acknowledgement from ${by}: ${ack}`);
+		const above = r.derived.above_spec;
+		if (above && !r.aboveSpecConfirmed) refuse('refused', 'above_spec_unconfirmed', `${above.message} Confirm it to arm.`, { above_spec: above });
 		if (r.station.kind !== 'sim') {
 			const report = tableReport();
 			if (report.errors.length > 0) {
 				refuse('bad_request', 'table_invalid', `The channel table has ${report.errors.length} error(s) on this station, so the run cannot arm.`, { ...report });
 			}
-		}
-		// A physical DT9837A has no measured abort latency: a run that drives it is refused, as the service's arm gate does.
-		if (r.station.class === 'dt9837_real') {
-			refuse('refused', 'arm_refused', 'arm refused: the DT9837A station is experimental and has no measured abort latency, so a run that drives it stays refused until it is verified on the bench.');
 		}
 		const fs = stationRate(r.station.kind, r.config.acquisition.fs_hz);
 		const grid = gridFor(r.config, r.derived.band_hz, fs, true);
@@ -1900,6 +1992,23 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				if (Math.abs(dev) > Math.abs(worstAbort)) worstAbort = dev;
 			}
 		}
+		const held = { channel: new Int32Array(n), db: new Float64Array(n) };
+		for (const limit of sysid ? [] : (r.config.limits ?? [])) {
+			const lo = limit.rows[0]?.freq_hz ?? Infinity;
+			const hi = limit.rows[limit.rows.length - 1]?.freq_hz ?? 0;
+			for (let i = 0; i < n; i++) {
+				if (L.f[i] < lo || L.f[i] > hi) continue;
+				const dev = 10 * Math.log10(control[i] / (L.ref[i] * k));
+				const at = L.ref[i] * k * besideControl(L.f[i], limit.channel);
+				const over = at / limitAt(limit.rows, L.f[i]);
+				if (over <= 1) continue;
+				control[i] /= over;
+				drive[i] /= over;
+				held.channel[i] = limit.channel;
+				held.db[i] = dev;
+			}
+		}
+		r.held = held;
 		const df = r.grid.df_hz;
 		let driveRms = Math.sqrt(drive.reduce((s, x) => s + x, 0) * df);
 		if (driveRms > r.ctl.drive_ceiling_vrms) {
@@ -1962,6 +2071,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			case 'sysid':
 				if (r.phaseT >= Math.max(2, r.ctl.pretest.averages * loopS)) {
 					addLog('gate', `system identification done; band coherence ${r.coherence.toFixed(2)}`);
+					r.review = reviewOf(r);
 					setPhase(r, 'running', 'coherence_gate');
 				}
 				break;
@@ -2063,16 +2173,21 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		switch (p.quantity) {
 			case 'control':
 				return { ...base, channels: null, views: [views[0]] };
+			case 'control_error':
+				return { ...base, channels: null, views: [errorView(r)] };
 			case 'drive':
 				return { ...base, channels: null, views: [views[1]] };
 			case 'readings':
 				return { ...base, channels: null, views: [views[2]] };
+			case 'frf':
+				return { ...base, channels: null, views: [frfView(r)] };
 			case 'coherence':
 				return { ...base, channels: null, views: [coherenceView(r)] };
 			case 'response':
-			case 'time': {
+			case 'time':
+			case 'spectrogram': {
 				const chosen = resolveChannels(r, p.channels ?? 'all');
-				const out: View[] = chosen.map((row) => (p.quantity === 'response' ? responseView(r, row) : timeView(r, row, p.points ?? 1024)));
+				const out: View[] = chosen.map((row) => (p.quantity === 'response' ? responseView(r, row) : p.quantity === 'time' ? timeView(r, row, p.points ?? 1024, p.window_s) : gramView(r, row, p.window_s ?? 30)));
 				void head;
 				return { ...base, channels: chosen.map((x) => x.index), views: out };
 			}
@@ -2082,6 +2197,28 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	const channelTitle = (row: ChannelRow) => `Channel ${row.index}: ${row.description || row.role}`;
 	const freqAxis = { label: 'Frequency', unit: 'Hz', scale: 'log' as const };
 
+	/** A monitor's PSD against the control's: it sits on the fixture's resonance. */
+	const besideControl = (f: number, index: number) => 1.21 ** 2 * (1 + 2.2 * Math.exp(-(((Math.log(f) - Math.log(320 + 40 * index)) / 0.18) ** 2)));
+
+	/** The control's error on each line, dB, and the limited channel's on the lines its limit holds. */
+	function errorView(r: RandomRun): SpectrumView {
+		const L = r.lines as Lines;
+		const k = 10 ** ((r.phase === 'sysid' ? r.ctl.pretest.level_db : r.level) / 10);
+		const held = r.held;
+		return controlErrorView({
+			x: freqAxis,
+			points: L.f,
+			edges: L.edges,
+			controls: r.controlPsd ? [{ name: 'Control', db: r.controlPsd.map((c, i) => errorOf(c, L.ref[i] * k, 10)) }] : [],
+			held: [...new Set(r.controlPsd && held ? Array.from(held.channel).filter(Boolean) : [])].map((channel) => ({
+				channel,
+				description: rows.find((x) => x.index === channel)?.description,
+				db: Array.from(held?.db ?? [], (db, i) => (held?.channel[i] === channel ? db : NaN))
+			})),
+			bounds: [{ at: (i) => [-L.alarm[i][0], L.alarm[i][1], -L.abort[i][0], L.abort[i][1]] }]
+		});
+	}
+
 	/** A channel's PSD on the run's lines (a monitor sits on the fixture's resonance), and its limit. */
 	function responseView(r: RandomRun, row: ChannelRow): SpectrumView {
 		const L = r.lines as Lines;
@@ -2090,8 +2227,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			const control = r.controlPsd;
 			const y = Float64Array.from(L.f, (f, i) => {
 				if (row.role === 'control') return control[i];
-				const bump = 1 + 2.2 * Math.exp(-(((Math.log(f) - Math.log(320 + 40 * row.index)) / 0.18) ** 2));
-				return control[i] * 1.21 ** 2 * bump;
+				return control[i] * besideControl(f, row.index);
 			});
 			series.push({ name: `Channel ${row.index}`, role: 'measured', x: L.f.slice(), y, shape: 'steps', edges: L.edges.slice() });
 		}
@@ -2104,21 +2240,11 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				if (f >= lo && f <= hi) idx.push(i);
 			});
 			if (idx.length) {
-				const ceilingAt = (f: number) => {
-					const rs = limit.rows;
-					let k = 0;
-					while (k < rs.length - 2 && f > rs[k + 1].freq_hz) k++;
-					const a = rs[k];
-					const b = rs[Math.min(k + 1, rs.length - 1)];
-					if (b.freq_hz === a.freq_hz || a.ceiling <= 0 || b.ceiling <= 0) return a.ceiling;
-					const t = Math.log(f / a.freq_hz) / Math.log(b.freq_hz / a.freq_hz);
-					return a.ceiling * (b.ceiling / a.ceiling) ** t;
-				};
 				series.push({
 					name: 'Limit',
 					role: 'limit',
 					x: Float64Array.from(idx, (i) => L.f[i]),
-					y: Float64Array.from(idx, (i) => ceilingAt(L.f[i])),
+					y: Float64Array.from(idx, (i) => limitAt(limit.rows, L.f[i])),
 					shape: 'steps',
 					edges: Float64Array.from([...idx.map((i) => L.edges[i]), L.edges[idx[idx.length - 1] + 1]])
 				});
@@ -2128,7 +2254,27 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	}
 
 	/** The last loop's samples of a channel, decimated to `points` as a minimum and a maximum per interval. */
-	function timeView(r: RandomRun, row: ChannelRow, points: number): SpectrumView {
+	/** The run's own time: its loops so far. */
+	const loopTime = (r: RandomRun) => (r.loops * r.grid.n_pts) / r.grid.fs_hz;
+
+	/** A channel's spectra over the last seconds, each a single reading of its present density. */
+	function gramView(r: RandomRun, row: ChannelRow, seconds: number): View {
+		const now = responseView(r, row).series.find((s) => s.role === 'measured');
+		const lines = r.lines as Lines;
+		const at = (hz: number) => {
+			const i = Array.prototype.findIndex.call(now?.x ?? [], (f: number) => f >= hz);
+			return now && i > 0 ? (now.y[i] as number) : 1e-9;
+		};
+		const f = lines.f;
+		return spectrogram(r, { title: channelTitle(row), unit: row.units, now: loopTime(r), fs: r.grid.fs_hz }, seconds, [f[0], f[f.length - 1]], true, (lo, hi) => at((lo + hi) / 2) * (0.4 + 1.2 * Math.random()));
+	}
+
+	function timeView(r: RandomRun, row: ChannelRow, points: number, seconds?: number): SpectrumView {
+		if (seconds !== undefined) {
+			const rms = r.channelRms.get(row.index) ?? 0;
+			const s = { title: channelTitle(row), unit: row.units, now: loopTime(r), fs: r.grid.fs_hz, name: `Channel ${row.index}` };
+			return timeWindow(s, seconds, points, () => rms * gauss(Math.random), () => rms * (1.6 + 1.4 * Math.random() ** 3));
+		}
 		const fs = r.grid.fs_hz;
 		const n = r.grid.n_pts;
 		const series: SpectrumView['series'] = [];
@@ -2161,6 +2307,49 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			series.push({ name: `Channel ${row.index}`, role: 'measured', x: Float64Array.from(xs), y: Float64Array.from(ys) });
 		}
 		return { view: 'spectrum', title: channelTitle(row), x: { label: 'Time', unit: 's', scale: 'linear' }, y: { label: 'Amplitude', unit: row.units, scale: 'linear' }, series };
+	}
+
+	/** The control's response per volt of drive, building as it is identified. */
+	function frfView(r: RandomRun): SpectrumView {
+		const L = r.lines as Lines;
+		const { controlPsd, drivePsd } = r;
+		const series: SpectrumView['series'] = controlPsd && drivePsd ? [{ name: 'Control', role: 'measured', x: L.f.slice(), y: Float64Array.from(L.f, (_, i) => Math.sqrt(controlPsd[i] / drivePsd[i])) }] : [];
+		return { view: 'spectrum', title: 'Drive to control', x: freqAxis, y: { label: 'Magnitude', unit: 'g/V', scale: 'log' }, series, link: 'frequency' };
+	}
+
+	/** The review of the identification: every channel heard, each limit predicted to act. */
+	function reviewOf(r: RandomRun): IdentificationReview {
+		const level_db = Math.max(...r.config.schedule.levels.map((l) => l.db));
+		const limits = r.config.limits ?? [];
+		const inputs = rows.filter((x) => x.enabled && x.role !== 'drive');
+		const list: IdentificationReview['rows'] = inputs.map((x) => {
+			const limited = limits.some((l) => l.channel === x.index);
+			const control = x.role === 'control';
+			const rms = r.channelRms.has(x.index) ? round((r.channelRms.get(x.index) as number) * 10 ** ((level_db - r.ctl.pretest.level_db) / 20), 3) : null;
+			return {
+				channel: x.index,
+				description: x.description,
+				control,
+				limited,
+				unit: x.units,
+				snr_db: 30,
+				rms,
+				peak: rms === null ? null : round(rms * 4.5, 3),
+				mark: limited ? 'limiting' : control ? 'ok' : 'plain',
+				flags: limited ? ['Limit will be active from 310 to 322 Hz: it holds the drive down on 4 lines, by up to 1.2 dB'] : []
+			};
+		});
+		const counts: IdentificationReview['counts'] = { dead: 0, abort: 0, alarm: 0, check: 0, limiting: 0, ok: 0, plain: 0 };
+		for (const x of list) counts[x.mark] += 1;
+		return {
+			level_db,
+			summary: counts.limiting ? `${list.length} channel${list.length === 1 ? '' : 's'}: ${counts.limiting} limiting, ${counts.ok + counts.plain} with nothing wrong` : `${list.length} channel${list.length === 1 ? '' : 's'}, nothing wrong`,
+			counts,
+			drive: { rms_v: r.driveRms === null ? null : round(r.driveRms * 10 ** ((level_db - r.ctl.pretest.level_db) / 20), 4), ceiling_v: r.ctl.drive_ceiling_vrms, mark: 'plain', flags: [] },
+			controls: [...list.filter((x) => x.limited), ...list.filter((x) => x.control && !x.limited)].map((x) => x.channel),
+			rows: list,
+			basis: 'Predicted from this identification, taking the article to respond in proportion to the drive.'
+		};
 	}
 
 	/** The system identification's coherence on the band's lines, once it has been measured. */
@@ -2533,13 +2722,8 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 					if (!station.available) refuse('refused', 'dt9837_driver_unavailable', station.unavailable?.message ?? 'The DT9837A driver is not installed.');
 					const id = (devices as string[])[0];
 					const found = dtScan.map((d) => d.id);
-					const device = dtScan.find((d) => d.id === id);
-					if (!device) refuse('refused', 'devices_absent', `Selected device not present: ${id}. The scan reports ${found.join(', ')}.`, { missing: [id], found });
-					const acknowledged = params.acknowledge_experimental === true;
-					if (device.experimental && !acknowledged) {
-						refuse('refused', 'experimental_not_acknowledged', `${id} is a physical DT9837A, an experimental station: confirm it before selecting it.`, { device: id });
-					}
-					selection = { kind: 'dt9837', devices: [id], acknowledged: device.experimental && acknowledged };
+					if (!found.includes(id)) refuse('refused', 'devices_absent', `Selected device not present: ${id}. The scan reports ${found.join(', ')}.`, { missing: [id], found });
+					selection = { kind: 'dt9837', devices: [id], acknowledged: params.acknowledge_experimental === true };
 				} else if (kind === 'lanxi') {
 					const devices = params.devices;
 					if (!Array.isArray(devices) || devices.length === 0) refuse('bad_request', 'bad_params', 'Selecting LAN-XI modules names the address of each.', { param: 'devices' });
@@ -2656,6 +2840,10 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				notWhileLive('arming again');
 				notWhileSim();
 				if (ack !== undefined && r.state !== 'blocked') refuse('refused', 'override_not_needed', 'The run is not blocked by feasibility; arm without an acknowledgement.');
+				if (params.above_spec_confirmed === true && r.derived.above_spec && !r.aboveSpecConfirmed) {
+					r.aboveSpecConfirmed = true;
+					addLog('note', `confirmed by ${clientName(conn)}: ${r.derived.above_spec.message}`);
+				}
 				arm(r, ack as string | undefined, clientName(conn));
 				stateChanged();
 				return stateOf(r);

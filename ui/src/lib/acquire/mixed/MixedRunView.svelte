@@ -11,6 +11,7 @@
 	import ModelPage from '../model/ModelPage.svelte';
 	import ModelRun from '../model/ModelRun.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
+	import LimitReview from '../screen/LimitReview.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -55,6 +56,7 @@
 		if (!streaming) return 'Appears when a run starts.';
 		switch (p.plot.quantity) {
 			case 'control':
+			case 'control_error':
 			case 'residual':
 			case 'drive':
 				return 'Drawn once the floor engages.';
@@ -82,7 +84,10 @@
 
 {#snippet verbs()}<MixedRunVerbs {mixed} />{/snippet}
 
-{#snippet notes()}<ModelRun model={mixed.model} {compact} />{/snippet}
+{#snippet notes()}
+	<ModelRun model={mixed.model} {compact} />
+	{#if state === 'review' && !compact}<LimitReview limits={status?.identification?.limits} testid="mixed-limits" />{/if}
+{/snippet}
 
 {#snippet banner()}<ModelBanner model={mixed.model} {compact} />{/snippet}
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { SineConfig, SineLiveHead, SineState, SineTrip } from '$lib/protocol/sine';
 import { defaultSineSetup, toSineConfig } from './sineSetup';
 import { identificationWords as mimoIdentificationWords } from '../mimosine/msineWords';
-import { bandWords, errorWords, hz, identificationWords, limitingWords, progressOf, rateWords, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
+import { bandWords, errorWords, hz, identificationWords, limitingWords, pathWords, progressOf, rateWords, savedEndWords, sineLevelStatus, sineTripFacts, sweepWords, testTimeWords, SINE_TRIP_WORDS } from './sineWords';
 
 function state(over: Partial<SineState> = {}): SineState {
 	return {
@@ -187,5 +187,31 @@ describe('the Sine words', () => {
 			{ label: 'Why', value: 'The control law took longer than its time budget' },
 			{ label: 'In a row', value: '3' }
 		]);
+	});
+});
+
+describe('the level schedule in words', () => {
+	it('says the way each sweep goes, from where the levels before it left the tone', () => {
+		expect(pathWords('up_down', 2, 'up')).toBe('Up, down');
+		expect(pathWords('up_down', 4, 'up')).toBe('Up, down, up, down');
+		expect(pathWords('up_down', 2, 'up', 1)).toBe('Down, up');
+		expect(pathWords('up_down', 1, 'down')).toBe('Down');
+		expect(pathWords('up_down', 7, 'up')).toBe('Up and down, 3 times, then up');
+		expect(pathWords('every_up', 1, 'down')).toBe('Up');
+		expect(pathWords('every_down', 3, 'up', 5)).toBe('Down, 3 times');
+		for (const n of [0, 1.5, NaN]) expect(pathWords('up_down', n, 'up')).toBe('-');
+		expect(pathWords('up_down', 2, 'up', NaN)).toBe('-');
+	});
+
+	it('says what ends the run', () => {
+		expect([testTimeWords(210, 'auto'), testTimeWords(null, 'manual'), testTimeWords(null, 'auto')]).toEqual(['210 s', 'Until you stop it', 'Not known in advance']);
+		expect(savedEndWords({ test: 'sweep', end: { sweeps: 4, duration_s: 900 }, rungs: { per_level: { sweeps: 1 } } })).toBe('This setup was saved with an end of its own: after 4 sweeps or 900 s of test time, whichever comes first. Each level but the last holds 1 sweep.');
+		expect(savedEndWords({ test: 'dwell', end: { cycles: 6000 }, rungs: { per_level: { seconds: 20 } } })).toBe('This setup was saved with an end of its own: after 6000 cycles. Each level but the last holds 20 s.');
+	});
+
+	it('says a one-direction sweep is going back, undriven, and points no way', () => {
+		const s = state({ returning: true, notch: true, sweeps: { done: 1, of: 3 } });
+		expect(sineLevelStatus(s, live()).text).toBe('Between sweeps: going back to the start, undriven');
+		expect(sweepWords(s)).toBe('1 of 3 sweeps done at this level; the next starts when the tone is back');
 	});
 });

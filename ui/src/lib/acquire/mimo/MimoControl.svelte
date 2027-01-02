@@ -9,6 +9,7 @@
 	import { frfUpdateParams } from '../law/lawForm';
 	import LawPanel from '../law/LawPanel.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { N_PTS_OPTIONS } from '../setup';
 	import MimoFields, { type FieldSpec } from './MimoFields.svelte';
 	import { ABORT_KEYS, defaultMimoSetup } from './mimoSetup';
@@ -122,7 +123,7 @@
 		<div class="aq-group">
 			<h3>Estimation</h3>
 			<div class="aq-fields">
-				<NumberField id="mc-fs" label="Sample rate" unit="Hz" step={1024} min={256} max={204800} bind:value={d.estimation.fs_hz} errors={errs('estimation.fs_hz')} help="The station may run at a nearby rate; the run reports the one it uses." disabled={locked} testid="mimo-fs" />
+				<SampleRateField id="mc-fs" label="Sample rate" unit="Hz" step={1024} min={256} max={204800} bind:value={d.estimation.fs_hz} errors={errs('estimation.fs_hz')} help="The station may run at a nearby rate; the run reports the one it uses." disabled={locked} testid="mimo-fs" />
 				<div class="sel">
 					<label for="mc-npts" class="lbl">Frame length</label>
 					<select id="mc-npts" class="field num" bind:value={d.estimation.n_pts} disabled={locked}>
@@ -204,7 +205,7 @@
 		margin-top: var(--sp-3);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

@@ -18,6 +18,7 @@
 	import type { BodyPanel, PlotExtras } from '../screen/bodies';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
+	import { EXPLORER_MOTIONS } from './explorerLayout';
 	import ExplorerLevelCard from './ExplorerLevelCard.svelte';
 	import ExplorerRunVerbs from './ExplorerRunVerbs.svelte';
 	import ExplorerSteer from './ExplorerSteer.svelte';
@@ -58,6 +59,20 @@
 	}
 
 	const surveyOf = (id: string) => (views.views(id).find((v) => v.view === 'spectrum') as SpectrumView | undefined) ?? null;
+	/** A survey's own highest point: in displacement it is not where the acceleration's is. */
+	function topOf(v: SpectrumView | null): { hz: number; level: number } | null {
+		const s = v?.series[0];
+		if (!s?.x.length) return null;
+		let at = 0;
+		for (let i = 1; i < s.y.length; i++) if (s.y[i] > s.y[at]) at = i;
+		return { hz: s.x[at], level: s.y[at] };
+	}
+	/** What a survey plot is shown as; its own fixed range, in the old unit, is let go. */
+	function showAs(panel: BodyPanel, unit: string | null) {
+		const d = panel.plot.display;
+		views.updatePlot(panel.id, { display: { ...d, y: { ...d.y, unit, range: 'auto', min: null, max: null } } });
+	}
+	const inG = $derived((explorer.rows.find((r) => r.index === live?.control?.index)?.units ?? 'g') === 'g');
 	const unitOf = (v: SpectrumView | null) => v?.y.unit ?? live?.channels.find((c) => c.index === live?.control?.index)?.unit ?? '';
 </script>
 
@@ -71,13 +86,25 @@
 
 {#snippet survey(panel: BodyPanel, draw: Snippet<[PlotExtras]>)}
 	{@const v = surveyOf(panel.id)}
+	{@const top = panel.plot.display.y.unit ? topOf(v) : peak}
 	<div class="survey" data-testid="explorer-survey-plot" data-points={v?.series[0]?.x.length ?? 0}>
-		{@render draw({ marker: status?.frequency_hz ?? null, guides: peak ? [peak.hz] : [] })}
-		{#if v?.series.length}
-			<p class="aq-small marks" data-testid="explorer-survey-marks">
-				The line at {hz(status?.frequency_hz)} is the tone{#if peak}; the thin line at {hz(peak.hz)} is the highest point, {formatNumber(peak.level, 4)} {unitOf(v)}{/if}.
-			</p>
-		{/if}
+		{@render draw({ marker: status?.frequency_hz ?? null, guides: top ? [top.hz] : [] })}
+		<div class="under">
+			{#if inG}
+				<label class="aq-small show">
+					Show
+					<select class="field sm" value={panel.plot.display.y.unit ?? ''} onchange={(e) => showAs(panel, e.currentTarget.value || null)} data-testid="explorer-survey-show">
+						<option value="">Acceleration, g peak</option>
+						{#each EXPLORER_MOTIONS as m (m.id)}<option value={m.id}>{m.words}</option>{/each}
+					</select>
+				</label>
+			{/if}
+			{#if v?.series.length}
+				<p class="aq-small marks" data-testid="explorer-survey-marks">
+					The line at {hz(status?.frequency_hz)} is the tone{#if top}; the thin line at {hz(top.hz)} is the highest point, {formatNumber(top.level, 4)} {unitOf(v)}{/if}.
+				</p>
+			{/if}
+		</div>
 	</div>
 {/snippet}
 
@@ -130,8 +157,24 @@
 		min-height: 0;
 	}
 
-	.marks {
+	.under {
+		display: flex;
 		flex: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px var(--sp-3);
+		padding: 0 4px;
+	}
+
+	.show {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--text-2);
+	}
+
+	.marks {
+		flex: 0 1 auto;
 		margin: 0;
 		padding: 0 4px;
 		color: var(--text-2);

@@ -7,7 +7,8 @@ import { STATE_WORDS } from '$lib/acquire/words';
 import type { TestTypeId } from '$lib/acquire/testTypes.svelte';
 
 export interface RunHost {
-	actions: { abort: { enabled: boolean } };
+	actions: { stop: { visible: boolean; enabled: boolean; reason?: string | null }; abort: { enabled: boolean } };
+	stop(): unknown;
 	abort(): unknown;
 	run?: { state: string } | null;
 	stateWords?: Record<string, string>;
@@ -17,7 +18,7 @@ export interface RunHost {
 export type RunStores = Record<TestTypeId, RunHost>;
 
 /** A series plays nothing itself: its test is the MIMO Random run, which is aborted there and once. */
-export const SERIES_RUN: RunHost = { actions: { abort: { enabled: false } }, abort: () => undefined };
+export const SERIES_RUN: RunHost = { actions: { stop: { visible: false, enabled: false }, abort: { enabled: false } }, stop: () => undefined, abort: () => undefined };
 
 /** The state of a run in words, in a line: "running". */
 export const runState = (r: RunHost): string => {

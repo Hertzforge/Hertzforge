@@ -8,9 +8,12 @@
 	 * follows.
 	 */
 	import type { RandomLiveHead, RandomState } from '$lib/protocol/types';
+	import AboveSpecTag from '../AboveSpecTag.svelte';
+	import { levelAboveSpec } from '../aboveSpec';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { alarmText, clock, db, levelStatus, modelRunNow, ramping } from '../words';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		run: RandomState | null;
@@ -23,7 +26,7 @@
 	let { run, frame, channelName, compact = false }: Props = $props();
 
 	const f = $derived(frame && run && frame.run_id === run.run_id ? frame : null);
-	const status = $derived(levelStatus(run, f));
+	const status = $derived(withArming(levelStatus(run, f), run?.state));
 	const driving = $derived(run?.state === 'running' || run?.state === 'stopping');
 	const identifying = $derived(run?.phase === 'sysid' || run?.phase === 'coherence_gate');
 	/** The check of the stored model plays: driven, and not at a level of the schedule. */
@@ -43,6 +46,7 @@
 	const rms = (v: number | null | undefined) => (v === null || v === undefined ? '-' : formatNumber(v, 4));
 
 	const levels = $derived(run?.levels_db ?? []);
+	const scale = $derived(run?.spec_scale_db ?? 0);
 	const commanded = $derived(identifying ? null : (run?.level_db ?? null));
 	function rung(l: number): 'done' | 'now' | 'next' {
 		// a finished run keeps the ticks of the levels it was held at
@@ -85,6 +89,7 @@
 
 	<div class="now">
 		<div class="big num" data-testid="level-now">{now === null ? '-' : db(now)}</div>
+		{#if now !== null && levelAboveSpec(Number(now.toFixed(1)), scale)}<AboveSpecTag testid="level-above" />{/if}
 		<div class="sub">
 			{#if moving}
 				<span class="to" data-testid="level-commanded">to <span class="num">{db(f?.commanded_db)}</span></span>
@@ -134,11 +139,14 @@
 		</ul>
 	{/if}
 
+	{#if scale}<p class="aq-muted aq-small" data-testid="level-scale">Test spec scaled {scale > 0 ? '+' : ''}{Number(scale.toFixed(2))} dB</p>{/if}
+
 	{#if !compact && levels.length}
 		<ol class="rungs" aria-label="Level schedule" data-testid="level-ladder">
 			{#each levels as l, i (i)}
 				{@const s = rung(l)}
-				<li class={s} aria-current={s === 'now' ? 'step' : undefined}>
+				{@const over = levelAboveSpec(l, scale)}
+				<li class={s} class:above={over} title={over ? 'Above Test Spec' : undefined} aria-current={s === 'now' ? 'step' : undefined}>
 					<span class="rk" aria-hidden="true">
 						{#if s === 'done'}
 							<svg viewBox="0 0 12 12" width="10" height="10"><path d="M2.5 6.3l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -150,6 +158,7 @@
 					</span>
 					<span class="num">{db(l)}</span>
 					{#if i === levels.length - 1}<span class="full">Full</span>{/if}
+					{#if over}<span class="full">Above Test Spec</span>{/if}
 				</li>
 			{/each}
 		</ol>
@@ -336,6 +345,16 @@
 		font-weight: var(--weight-strong);
 		border-color: var(--blue-2);
 		background: var(--blue-weak);
+	}
+
+	.rungs li.above {
+		color: var(--text-1);
+		border-color: var(--above-1);
+		background: var(--above-stripes);
+	}
+
+	.rungs li.above .full {
+		color: inherit;
 	}
 
 	.rk {

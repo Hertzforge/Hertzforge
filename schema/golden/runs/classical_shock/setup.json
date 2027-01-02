@@ -40,6 +40,7 @@
       "compute_s": 0
     },
     "identification": {
+      "drive_vrms": 0.05,
       "duration_s": 0.5,
       "nfft": 512,
       "band_hz": [
@@ -107,6 +108,7 @@
       "spacing_s": 0.05
     },
     "identification": {
+      "level_db": null,
       "drive_vrms": 0.05,
       "duration_s": 0.5,
       "nfft": 512,
@@ -146,6 +148,7 @@
           "f_hi_hz": 800.0,
           "min_mean_coherence": 0.8
         },
+        "sysid_level_db": null,
         "band_lo_hz": 4.0,
         "band_hi_hz": 800.0,
         "inverse": {

@@ -4,6 +4,7 @@
 	 * schedule and the law; the service's verdict on the setup (the grid, the time between pulses,
 	 * the pulse's kinematics, feasibility); and what is left to fix, each a click from its section.
 	 */
+	import AboveSpecTag from '../AboveSpecTag.svelte';
 	import { readOut } from '../entryUnits.svelte';
 	import { formatNumber } from '$lib/viz/format';
 	import { db, nothingMissing } from '../words';
@@ -27,8 +28,7 @@
 	const num = (v: number, unit: string) => (Number.isFinite(v) ? `${formatNumber(v, 4)} ${unit}` : '-');
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="shock-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="shock-summary">
 	<dl>
 		<div><dt>Pulse</dt><dd>{shape}, {num(d.pulse.amplitude_g, 'g')}, {num(d.pulse.duration_ms, 'ms')}, {d.pulse.polarity}</dd></div>
 		<div><dt>Shoulders</dt><dd>{d.pulse.compensation.shape.replaceAll('_', ' ')}, {formatNumber(d.pulse.compensation.pre_frac, 3)} times the duration{d.pulse.compensation.symmetric ? '' : ` before, ${formatNumber(d.pulse.compensation.post_frac, 3)} after`}</dd></div>
@@ -48,6 +48,8 @@
 			<div><dt>Displacement</dt><dd class="num">{readOut(dry.reference.displacement_pk_pk_in, 'in pk-pk')}</dd></div>
 			<div><dt>Feasibility</dt><dd>{dry.feasibility.message}</dd></div>
 		</dl>
+		{#if dry.scale}<p class="aq-small" data-testid="shock-summary-scale">{dry.scale.message}</p>{/if}
+		{#if dry.above_spec}<p><AboveSpecTag testid="shock-summary-above" /></p>{/if}
 	{:else if shock.checking}
 		<p class="aq-muted aq-small">Checking the setup.</p>
 	{/if}
@@ -67,20 +69,9 @@
 			</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-sm);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-2);
 		font-size: var(--text-xs);

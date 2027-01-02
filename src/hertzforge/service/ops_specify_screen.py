@@ -32,6 +32,7 @@ from hertzforge.core.fatigue import Q_RANGE
 from hertzforge.core.kurtosis import frame_kurtosis
 from hertzforge.core.memory import gigabytes, refuse_over
 from hertzforge.core.ranges import digits, hertz, lasting, low_to_high
+from hertzforge.core.screen_cautions import cautioned
 from hertzforge.core.screening import (
     DRIFT_UNKNOWN,
     FILL_SAMPLES,
@@ -75,10 +76,12 @@ from hertzforge.core.shock_environment import (
 )
 from hertzforge.core.specify_findings import (
     ACTIONS,
+    OF_THE_DATA,
     SpecifyFinding,
     as_one,
     first_few,
     plain,
+    severity_of,
     sized,
     ways_out,
 )
@@ -324,7 +327,7 @@ def screen_record(history: TimeHistory, name: str, signal: str, *, highest: floa
                   lowest_frequency=lowest if lowest > 0.0 else None, tests=tests,
                   progress=progress)
     placed, mask, used = said.records[0], said.masks[0], said.averagings[0]
-    findings = _as_held(said.findings, placed, mask, signal)
+    findings = _as_held(said.findings, placed, mask, signal, tests)
     rate = None if mask is None else mask.sample_rate
     if rate is not None and highest > rate / 5.0:
         raise refused(f'a shock response spectrum of {name} is read to a fifth of its sample '
@@ -345,10 +348,11 @@ def screen_record(history: TimeHistory, name: str, signal: str, *, highest: floa
 
 
 def _as_held(found: Sequence[SpecifyFinding], history: TimeHistory, mask: TimeMask | None,
-             signal: str) -> list[dict[str, Any]]:
-    """Findings as a screen keeps them, a spike with every sample of it."""
-    marks = (check_spikes(history, mask).mask if any(each.kind == 'spike' for each in found)
-             else None)
+             signal: str, tests: int | None) -> list[dict[str, Any]]:
+    """Findings as a screen keeps them, a spike with every sample of it past the limit it was
+    found at."""
+    marks = (check_spikes(history, mask, tests=tests).mask
+             if any(each.kind == 'spike' for each in found) else None)
     return [kept.finding_as_held(_narrowed(each, signal), **(
         {'runs': [[r.first, r.stop] for r in marks.runs(each.channel)]}
         if each.kind == 'spike' else {})) for each in found]
@@ -746,7 +750,7 @@ def _pairs(text: str, name: str, labels: Sequence[str]) -> list[tuple[int, int]]
 
 
 def _tested_together(project: Any, derivation: str, names: Sequence[str]) -> int:
-    """How many channel records a derivation tests for a steady level, in this step or another:
+    """How many channel records a derivation tests for spikes and a steady level, in this step or another:
     those of every time history of its event, and of the records named."""
     event = _event(project, derivation)
     listed = [] if event is None else [each['object'] for each in event['sources']]
@@ -1377,7 +1381,7 @@ class _Work:
                if not (each.kind == 'few_averages' and reframed)]
         called = next((each['record_name'] for each in self.held['findings']), self.name)
         self.held['findings'] += _as_held([replace(each, record_name=called) for each in new],
-                                          self.history, self.mask, self.signal)
+                                          self.history, self.mask, self.signal, asked.get('tests'))
         if quiet:
             left = {each['channel'] for each in self.held['findings']
                     if each['kind'] == 'noise_floor' and each['action']}
@@ -1530,7 +1534,7 @@ def _apply_action(project: Any, params: Resolved, chosen: dict[str, Any] | None)
         step.note = joined([*work.notes, *_said_why(params, chosen)])
         step.quality.append({**_judged(name, work.held, made.source, _labels(made)),
                              'repairs': [each.as_dict() for each in work.made],
-                             **({'findings': [replace(each, record_name=name).as_dict()
+                             **({'findings': [cautioned(replace(each, record_name=name)).as_dict()
                                               for each in work.found]} if work.found else {}),
                              # what was read of it before is what is read of it now
                              **({'reads_as': was_hash} if _as_read(made) == was else {})})
@@ -1624,11 +1628,15 @@ class _Read:
         self.repairs: tuple[Repair, ...] = () if self.screen is None else kept.repairs_of(self.screen)
         self.bands: dict[int, list[Any]] = {} if self.screen is None else kept.bands_of(self.screen)
 
-    def holds(self, finding: SpecifyFinding, severity: str = 'blocks') -> None:
-        """Record a finding as open. One whose default action was not taken blocks an issue
-        whoever may settle it."""
-        self.findings.append({**replace(finding, record_name=self.name).as_dict(),
-                              'severity': severity})
+    def holds(self, finding: SpecifyFinding, severity: str = '') -> None:
+        """Record a finding as open. One of a screen matters as its kind does (`severity_of`): what
+        it says of the quality of the data is a caution, with its sentence for the sheet
+        (`core.screen_cautions`). One that is not a screen's is given its `severity`."""
+        found = replace(finding, record_name=self.name)
+        self.findings.append(
+            {**found.as_dict(), 'severity': severity} if severity else
+            {**cautioned(found).as_dict(),
+             'severity': severity_of(finding.kind, finding.person_only)})
 
     def chosen(self, action: str) -> bool:
         return self.screen is not None and any(
@@ -1770,7 +1778,7 @@ def _density(read: _Read, kind: str, params: Mapping[str, Any],
         if each['kind'] == 'skew_not_determined' and not each['action'] and not any(
                 (held['kind'], held['channel']) == (each['kind'], each['channel'])
                 for held in read.findings):
-            read.holds(kept.finding_of(each), 'look')
+            read.holds(kept.finding_of(each))
     for each in known if kind == 'matrix' else ():
         if each['kind'] == 'drift' and each['action'] != 'drop_cross_terms':
             read.notes.append(f'The cross terms between {each["details"]["against_name"]} and '
@@ -2032,7 +2040,8 @@ def reduce_data(project: Any, params: Resolved) -> list[dict]:
         'Frames used, nothing masked in them', 'Independent frames they are worth', 'Share used [%]', 'Level of frames left out [dB]', 'Settings', 'Data'), rows))
     waits = [(unmarked(kept.named(kept.finding_of(each), read.name)),
               ACTIONS[each['default_action']])
-             for read in reads for each in read.findings if each['severity'] == 'blocks']
+             for read in reads for each in read.findings
+             if each['severity'] == 'blocks' or each['kind'] in OF_THE_DATA]
     if waits:
         views.append(v.table('Found while reducing', ('Finding', 'Default action'), waits))
     if notes:

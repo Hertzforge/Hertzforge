@@ -45,7 +45,15 @@ METHODS: dict[str, int | None] = {
     'project.recover': PLAN,
     'project.station': PERSON_ONLY,
     'project.join': PERSON_ONLY,
+    # with a file of its own it writes that file (`level_of`)
     'project.new': PLAN,
+    'project.describe': OBSERVE,
+    'project.set_details': PLAN,
+    'project.new_test': PLAN,
+    'project.rename_test': PLAN,
+    'project.test_holds': OBSERVE,
+    'project.remove_test': PLAN,
+    'project.add_run': PLAN,
     'project.open': PLAN,
     'project.import': PLAN,
     'project.upload': PLAN,
@@ -94,6 +102,7 @@ METHODS: dict[str, int | None] = {
     'project.actions': OBSERVE,
     'project.setups': OBSERVE,
     'project.save_setup': PREPARE,
+    'project.apply_setup': PREPARE,
     'project.open_setup': OBSERVE,
     'project.channel_table': OBSERVE,
     'project.put_channel_table': PREPARE,
@@ -426,6 +435,28 @@ OPERATIONS: dict[str, int | None] = {
     'project.add_environment_source': PLAN,
     'project.set_source_origin': PLAN,
     'project.remove_environment_source': PLAN,
+    # what a specification is for, and the channels read (`ops_specify_component`)
+    'project.declare_component': PLAN,
+    # a fact about the hardware that only somebody who was there knows: a person's, never guessed
+    'project.state_stood': PERSON_ONLY,
+    'project.declare_region': PLAN,
+    # an agent may not state a level in it, and is refused in words (`ops_specify_map`)
+    'project.make_component_map': PLAN,
+    'project.map_to_component': PLAN,
+    'project.map_tones': PLAN,
+    # as a margin is: the amount and its basis are recorded as the agent's
+    'project.add_expansion_allowance': PLAN,
+    # what a person did there it leaves, and it brings no later step up to date for an agent
+    'project.derive_for_component': PLAN,
+    # the way an axis is taken is recorded as the agent's, and one a person chose stays
+    'project.derive_single_axis': PLAN,
+    'project.take_axis': PLAN,
+    # what a component's test would do at its response points, held in the derivation
+    'project.compare_component_test': PLAN,
+    # a record beside the measured one, marked a model's prediction
+    'project.correct_mass_loading': PLAN,
+    # the check is held by the map, and stops nothing
+    'project.check_component_map': PLAN,
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
     'project.derivation_stages': PLAN,
@@ -436,6 +467,9 @@ OPERATIONS: dict[str, int | None] = {
     'project.issue_derivation': PERSON_ONLY,
     'project.bring_up_to_date': PERSON_ONLY,
     'project.withdraw_acceptance': PERSON_ONLY,
+    # a line on the sheet, marked as the agent's; it takes back only an agent's
+    'project.add_assumption': PLAN,
+    'project.take_back_assumption': PLAN,
     'project.same_channels': PERSON_ONLY,
     'project.import_files': PLAN,
     'project.set_test_duration': PLAN,
@@ -445,6 +479,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.replay_derivation': PLAN,
     # check and issue (service.ops_specify_issue): each only looks
     'project.open_findings': PLAN,
+    'project.sheet_assumptions': PLAN,
     'project.compare_revisions': PLAN,
     'project.check_feasibility': PLAN,
     'project.issue_to_random': PLAN,
@@ -500,11 +535,13 @@ OPERATIONS: dict[str, int | None] = {
     # specify, several shakers (ops_specify_mimo): the look-only ones at the lowest level
     'project.derive_reference_matrix': PLAN,
     'project.derive_limit_rebuild': PLAN,
+    'project.response_limits': PLAN,
     'project.reference_from_levels': PLAN,
     'project.derive_table_reference': PLAN,
     'project.expand_field': PLAN,
     'project.choose_gauges_and_controls': OBSERVE,
     'project.preview_lab_test': OBSERVE,
+    'project.compare_component_routes': OBSERVE,
     'project.write_reference_folder': PREPARE,
     # tailoring to an article model, and the test series (`ops_specify_tailor`): an agent
     # notches only inside a policy a person signed, which the operation holds it to
@@ -538,6 +575,9 @@ OPERATIONS: dict[str, int | None] = {
 def level_of(method: str, params: Any) -> int | None:
     """The lowest level that may call `method` with `params`. KeyError for a method or an
     operation no table classes."""
+    if method == 'project.new' and isinstance(params, Mapping) and (
+            {'path', 'folder'} & set(params)):
+        return PREPARE
     if method != 'op.run':
         return METHODS[method]
     op = params.get('op') if isinstance(params, Mapping) else None

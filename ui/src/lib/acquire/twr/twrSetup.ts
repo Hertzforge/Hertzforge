@@ -23,6 +23,7 @@ import type {
 } from '$lib/protocol/twr';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
+import { defaultLevels, STANDARD_LEVELS } from '../defaultLevels.svelte';
 
 // ---------------------------------------------------------------------------------------------
 // The draft
@@ -139,7 +140,7 @@ export function defaultTwrSetup(): TwrDraft {
 		correction: { band_hz: [20, 2000], ref_floor_db: 50, min_band_energy: 0.9 },
 		law: { id: DEFAULT_TWR_LAW, params: {} },
 		control: { law_budget: 0.25, law_misses: 3, max_peak_rise_db: 10, max_bin_rise_db: 10, first_drive_ratio: 2, alignment_frames: 1 },
-		schedule: { mode: 'auto', levels_db: [-12, -9, -6, -3, 0], gate_pct: 10, max_iterations: 8, on_gate_fail: 'abort' },
+		schedule: { mode: 'auto', levels_db: defaultLevels(), gate_pct: 10, max_iterations: 8, on_gate_fail: 'abort' },
 		run: { schedule: 'once', count: 10, duration_s: 60 },
 		adaptation: { during_playback: false },
 		limits: {
@@ -265,7 +266,7 @@ export function fromTwrConfig(c: TwrConfig, facts: TwrReferenceFacts | null = nu
 		},
 		law: { id: c.control?.law?.id ?? DEFAULT_TWR_LAW, params: { ...((c.control?.law?.params ?? {}) as LawDraft['params']) } },
 		control: { ...base.control, ...control },
-		schedule: { ...base.schedule, ...(c.schedule ?? {}), levels_db: [...(c.schedule?.levels_db ?? base.schedule.levels_db)] },
+		schedule: { ...base.schedule, ...(c.schedule ?? {}), levels_db: [...(c.schedule?.levels_db ?? STANDARD_LEVELS)] },
 		run: {
 			schedule: run.schedule,
 			count: run.schedule === 'loop' ? run.count : base.run.count,

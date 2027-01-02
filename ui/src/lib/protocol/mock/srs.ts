@@ -40,6 +40,10 @@ import type {
 	SrsTrip
 } from '../srs';
 import type { ShockMockHost } from './shock';
+import { controlErrorView, errorOf } from './controlError';
+import { windowOf } from './history';
+import { liveViews, pickInputs, pulseReview } from './pulseLive';
+import { checkSpec, specFactor } from './pulseSpec';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 import { checksLogText, mockChecks, withChecks } from './prerun';
 
@@ -51,8 +55,10 @@ const FIRE_S = 0.25;
 /** The views of the most recent pulses are held; an older pulse's row stays. */
 const HELD_VIEWS = 32;
 
-const QUANTITIES: SrsQuantity[] = ['srs', 'pulse', 'velocity', 'displacement', 'identification', 'components', 'limit_channels', 'limit_frf', 'law', 'readings', 'pulses'];
-const TIME_QUANTITIES: SrsQuantity[] = ['pulse', 'velocity', 'displacement'];
+const QUANTITIES: SrsQuantity[] = ['srs', 'control_error', 'pulse', 'velocity', 'displacement', 'identification', 'frf', 'coherence', 'time', 'spectrogram', 'components', 'limit_channels', 'limit_frf', 'law', 'readings', 'pulses'];
+const TIME_QUANTITIES: SrsQuantity[] = ['pulse', 'velocity', 'displacement', 'time'];
+/** Drawn from the samples as they come. */
+const LIVE_QUANTITIES: SrsQuantity[] = ['time', 'spectrogram'];
 
 function refuse(code: 'refused' | 'bad_request', reason: RefusalReason | 'not_yet' | 'wrong_mode' | 'drive_ceiling', message: string, detail?: Record<string, unknown>): never {
 	throw new MockError(code, message, reason as RefusalReason, detail);
@@ -125,6 +131,9 @@ function bandCentres(b: SrsBands): number[] {
 	}
 	return out;
 }
+
+/** The target's peak as sent, g. */
+const targetPeak = (t: SrsTarget): number => (t.kind === 'flat' ? t.accel_g : Math.max(...t.points.map(([, g]) => g)));
 
 function targetAt(t: SrsTarget, f: number): number {
 	if (t.kind === 'flat') return t.accel_g;
@@ -249,7 +258,7 @@ interface Synth {
 
 function synthesize(target: SrsTarget, bands: SrsBands, synthesis: SrsSynthesis | undefined, alarm: [number, number], abort: [number, number]): Synth {
 	const centres = bandCentres(bands);
-	const tg = centres.map((f) => round(targetAt(target, f), 4));
+	const tg = centres.map((f) => round(specFactor(target.scale) * targetAt(target, f), 4));
 	const q = bands.q ?? 10;
 	const w = wave(centres, tg, 1, q);
 	const v = integrate(w.t_ms, w.a, G_IPS2);
@@ -296,6 +305,7 @@ function envelopeOf(c: SrsConfig): { alarm: [number, number]; abort: [number, nu
 
 interface Run {
 	id: string;
+	aboveSpecConfirmed: boolean;
 	config: SrsConfig;
 	derived: SrsDerived;
 	synth: Synth;
@@ -325,6 +335,7 @@ interface Run {
 	stopBy: string | undefined;
 	pending: { limitScale: number } | null;
 	identification: SrsState['identification'];
+	review: SrsState['review'] | null;
 	prediction: SrsState['prediction'];
 	notch: SrsState['notch'];
 	feasibility: SrsState['feasibility'];
@@ -390,6 +401,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				clock: null,
 				mode: null,
 				levels_db: null,
+				spec_scale_db: null,
 				level_db: null,
 				rung: null,
 				pulses: { fired: 0, passed: 0, at_level: 0, of_level: 0 },
@@ -417,6 +429,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			clock: started ? 'shared' : null,
 			mode: r.mode,
 			levels_db: r.levels,
+			spec_scale_db: r.derived.scale?.db ?? null,
 			level_db: started ? r.levelDb : null,
 			rung: started ? rungOf(r) : null,
 			pulses: { fired: r.rows.length, passed: r.rows.filter((x) => x.passed).length, at_level: r.firedAtLevel, of_level: r.mode === 'auto' ? (r.pulsesPer[r.rung] ?? 1) : 0 },
@@ -430,6 +443,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, misses: 0 },
 			feasibility: r.feasibility,
 			end: r.end,
+			...(r.review ? { review: r.review } : {}),
 			...(r.record ? { record: { ...r.record } } : {})
 		};
 	}
@@ -529,6 +543,9 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		const s = config.schedule;
 		if (!s.levels_db.length) errors.push(item('levels_empty', 'The schedule has no levels.', 'config.schedule.levels_db'));
 		for (let i = 1; i < s.levels_db.length; i++) if (s.levels_db[i] < s.levels_db[i - 1]) errors.push(item('levels_not_ascending', 'Levels rise, or stay level, from one to the next.', `config.schedule.levels_db[${i}]`));
+		const spec = checkSpec({ peak_g: targetPeak(config.target), of: 'g peak SRS', scale: config.target.scale, levels_db: s.levels_db, at: 'target.scale.value' });
+		errors.push(...spec.errors);
+		warnings.push(...spec.warnings);
 		if (s.pulses.length !== 1 && s.pulses.length !== s.levels_db.length) errors.push(item('pulses_length_mismatch', 'Give one pulse count for every level, or one per level.', 'config.schedule.pulses'));
 		const id = config.identification ?? {};
 		if (id.level_db !== undefined && !(id.level_db < 0 && id.level_db >= -60)) errors.push(item('out_of_range', 'The burst is below full level, from -60 to below 0 dB.', 'config.identification.level_db'));
@@ -574,6 +591,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		const spacing = Math.max(config.spacing?.cooling_s ?? 1, config.spacing?.settling_s ?? 0.5, config.spacing?.compute_s ?? 0.25);
 		const len = Math.ceil((synth.wave.duration_s + ring) * fs);
 		const derived: SrsDerived = {
+			...spec.derived,
 			grid: { fs_hz: fs, record_len: len, actual: false },
 			...synth.derived,
 			spacing_s: spacing,
@@ -599,6 +617,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		return {
 			id: `srs-${String(++runCount).padStart(4, '0')}`,
 			config: structuredClone(config),
+			aboveSpecConfirmed: false,
 			derived,
 			synth,
 			state: 'configured',
@@ -626,6 +645,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			stopBy: undefined,
 			pending: null,
 			identification: null,
+			review: null,
 			prediction: null,
 			notch: null,
 			feasibility: null,
@@ -653,6 +673,10 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				return;
 			}
 			host.broadcast('srs.live', liveOf(run) as unknown as Record<string, unknown>);
+			for (const [conn, sub] of subs) {
+				const moves = run.phase === 'sysid' || (run.state !== 'armed' && sub.plots.some((p) => LIVE_QUANTITIES.includes(p.quantity)));
+				if (moves) conn.emit('srs.data', dataFor(run, sub.plots) as unknown as Record<string, unknown>);
+			}
 		}, LIVE_MS);
 	}
 
@@ -669,7 +693,13 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		if (streams === 'off') addLog('record', "the run's streams are not recorded: switched off in the setup");
 	}
 
-	function arm(r: Run, ack: string | undefined) {
+	function arm(r: Run, ack: string | undefined, confirmed = false) {
+		if (confirmed && r.derived.above_spec && !r.aboveSpecConfirmed) {
+			r.aboveSpecConfirmed = true;
+			addLog('note', `confirmed: ${r.derived.above_spec.message}`);
+		}
+		const above = r.derived.above_spec;
+		if (above && !r.aboveSpecConfirmed) refuse('refused', 'above_spec_unconfirmed', `${above.message} Confirm it to arm.`, { above_spec: above });
 		if (r.config.feasibility && host.feasibilityExceeds && !ack) {
 			r.feasibility = { verdict: 'exceeded', message: "The pulse's displacement exceeds the shaker's stroke." };
 			setPhase(r, 'blocked', 'feasibility_blocked');
@@ -685,22 +715,35 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		startLive();
 	}
 
-	const capVpk = (r: Run) => r.config.identification?.max_vpk ?? r.config.limits.drive_vpk_ceiling / 10;
+	const capVpk = (r: Run) => r.config.identification?.max_vpk ?? r.config.limits.drive_vpk_ceiling;
 
 	function start(r: Run) {
 		setPhase(r, 'running', 'sysid');
 		const id = r.config.identification ?? {};
-		addLog('state', `identification: a burst at ${id.level_db ?? -20} dB, held at ${round(capVpk(r), 4)} V pk`);
+		addLog('state', `started; identification at ${id.level_db ?? -20} dB against the full-level synthesis, at most ${round(capVpk(r), 4)} V pk`);
 		if (r.timer) clearInterval(r.timer);
 		r.timer = setInterval(() => tick(r), TICK_MS);
 	}
+
+	/** The peak each limited channel is held to. */
+	function limitsOf(r: Run): Map<number, number> {
+		const limits = new Map((r.config.limits.monitors ?? []).map((m) => [m.channel, m.peak_ceiling]));
+		const hold = (channel: number, g: number) => limits.set(channel, Math.min(g, limits.get(channel) ?? Infinity));
+		for (const c of r.config.limit_channels?.channels ?? []) hold(c.channel, c.bound.kind === 'flat' ? c.bound.accel_g : Math.min(...c.bound.bounds_g.filter((g): g is number => g !== null)));
+		const control = host.rows().find((x) => x.enabled && x.role === 'control');
+		if (control && r.config.limits.peak_accel_g) hold(control.index, r.config.limits.peak_accel_g);
+		return limits;
+	}
+
+	/** The identification as drawn: building while it plays, its own once it is done. */
+	const identified = (r: Run) => (r.identification || (r.phase === 'sysid' && r.phaseT > SYSID_S / 4) ? identificationViews(r) : []);
 
 	function finishIdentification(r: Run) {
 		const id = r.config.identification ?? {};
 		const min = id.min_mean_coherence ?? 0.8;
 		const cap = capVpk(r);
-		r.identification = { excitation: id.excitation ?? 'shaped', drive_vpk: round(cap * 0.92, 4), max_vpk: round(cap, 4), coherence_mean: 0.97, min_mean_coherence: min, passed: true };
 		const fullVpk = round(0.004 * r.derived.reference.peak_g, 4);
+		r.identification = { excitation: id.excitation ?? 'shaped', drive_vpk: round(Math.min(cap, fullVpk * 10 ** ((id.level_db ?? -20) / 20)), 4), max_vpk: round(cap, 4), coherence_mean: 0.97, min_mean_coherence: min, passed: true };
 		r.prediction = {
 			drive_vpk: fullVpk,
 			drive_vpk_ceiling: r.config.limits.drive_vpk_ceiling,
@@ -710,6 +753,10 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			displacement_pk_pk_in: r.derived.reference.displacement_pk_pk_in
 		};
 		addLog('gate', 'identification done: mean coherence 0.97 in the band');
+		const level_db = Math.max(...r.levels);
+		const scale = 10 ** (level_db / 20);
+		r.review = pulseReview(host.rows(), { level_db, peak: r.derived.reference.peak_g * scale, vpk: fullVpk * scale, ceiling: r.config.limits.drive_vpk_ceiling }, limitsOf(r));
+		addLog('note', `identification review: ${r.review.summary}`);
 		const checks = mockChecks('srs');
 		r.feasibility = withChecks(r.feasibility, checks);
 		addLog('feasibility', checksLogText(checks));
@@ -796,7 +843,8 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		r.firedAtLevel += 1;
 		if (passed) r.passedAtLevel += 1;
 		r.failsInRow = passed ? 0 : r.failsInRow + 1;
-		const measured = r.synth.target.map((t, k) => t * scale * 10 ** (r.error[k] / 20));
+		const held = holds(r);
+		const measured = r.synth.target.map((t, k) => t * scale * 10 ** ((r.error[k] - (held[k] === null ? 0 : 2.5)) / 20));
 		const srs = srsView('SRS', bands, r.synth.target, alarm, abort, scale, measured);
 		const [pulseV, velV, dispV] = timeViews(measuredWave, 'Pulse', 'Measured');
 		const drive: SpectrumView = {
@@ -984,6 +1032,32 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		return [table, { view: 'spectrum', title: 'Gains', x: freqAxis, y: { label: 'Gain', unit: null, scale: 'log' }, series: [{ name: 'Last gains', role: 'other', x, y: f64(r.gains) }], link: 'srs' }];
 	}
 
+	/** The limit channel holding each band down: the two bands nearest 500 Hz with a bound, as the notch says. */
+	function holds(r: Run): (number | null)[] {
+		const bands = r.synth.bands;
+		const near = bands.map((f, k) => ({ k, off: Math.abs(Math.log2(f / 500)) })).sort((a, b) => a.off - b.off).slice(0, 2).map((n) => n.k);
+		return bands.map((_, k) => (near.includes(k) ? (r.config.limit_channels?.channels ?? []).find((c) => c.bound.kind === 'flat' || c.bound.bounds_g[k])?.channel ?? null : null));
+	}
+
+	/** The last pulse's SRS against its target in dB, and a limit channel against its limit where it holds. */
+	function errorView(r: Run): SpectrumView | null {
+		const srs = r.lastViews.find((v): v is SpectrumView => v.view === 'spectrum' && v.title === 'SRS');
+		if (!srs) return null;
+		const of = (name: string) => srs.series.find((s) => s.name === name)?.y ?? [];
+		const target = of('Target');
+		const db = (name: string) => Array.from(of(name), (y, k) => errorOf(y, target[k], 20));
+		const bounds = ['Alarm low', 'Alarm high', 'Abort low', 'Abort high'].map(db);
+		const held = holds(r);
+		return controlErrorView({
+			x: { ...freqAxis, label: 'Natural frequency' },
+			link: 'srs',
+			points: r.synth.bands,
+			controls: [{ name: 'Control', db: db('Measured') }],
+			held: [...new Set(held.flatMap((c) => (c === null ? [] : [c])))].map((channel) => ({ channel, description: host.rows().find((row) => row.index === channel)?.description, db: held.map((c) => (c === channel ? -0.6 : NaN)) })),
+			bounds: [{ at: (k) => [bounds[0][k], bounds[1][k], bounds[2][k], bounds[3][k]] }]
+		});
+	}
+
 	function limitViews(r: Run, q: 'limit_channels' | 'limit_frf'): View[] {
 		const chans = r.config.limit_channels?.channels ?? [];
 		const headroom = r.config.limit_channels?.headroom_db ?? 1;
@@ -1020,6 +1094,10 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 		switch (pl.quantity) {
 			case 'srs':
 				return fired ? last('SRS') : [];
+			case 'control_error': {
+				const v = errorView(r);
+				return fired && v ? [v] : [];
+			}
 			case 'pulse':
 				return fired ? [...last('Pulse'), ...last('Drive')] : [];
 			case 'velocity':
@@ -1027,7 +1105,18 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			case 'displacement':
 				return fired ? last('Displacement') : [];
 			case 'identification':
-				return r.identification ? identificationViews(r) : [];
+				return identified(r);
+			case 'frf':
+				return identified(r).slice(0, 1);
+			case 'coherence':
+				return identified(r).slice(1);
+			case 'time':
+			case 'spectrogram': {
+				if (r.state === 'configured' || r.state === 'armed') return [];
+				const peak = r.derived.reference.peak_g * (r.phase === 'sysid' ? 0.1 : r.phase === 'firing' ? 10 ** (r.levelDb / 20) : 0.005);
+				const b = r.config.bands;
+				return liveViews(r, pl.quantity, pickInputs(host.rows(), pl.channels, [...limitsOf(r).keys()]), r.t, peak, pl, [b.f_lo_hz, b.f_hi_hz]);
+			}
 			case 'components':
 				return componentsViews(r);
 			case 'limit_channels':
@@ -1044,7 +1133,12 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 	}
 
 	function dataFor(r: Run, plots: SrsSubscribePlot[]) {
-		return { ...liveOf(r), plots: plots.map((pl) => ({ id: pl.id, quantity: pl.quantity, views: plotViews(r, pl) })) };
+		return { ...liveOf(r), plots: plots.map((pl) => ({
+				id: pl.id,
+				quantity: pl.quantity,
+				...(LIVE_QUANTITIES.includes(pl.quantity) ? { channels: pickInputs(host.rows(), pl.channels, [...limitsOf(r).keys()]).map((x) => x.index) } : {}),
+				views: plotViews(r, pl)
+			})) };
 	}
 
 	function publishData(r: Run) {
@@ -1075,7 +1169,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 	function pointsOf(quantity: SrsQuantity | null, v: unknown, param: string): number | undefined {
 		const time = quantity === null || TIME_QUANTITIES.includes(quantity);
 		if (v === undefined || v === null) return time ? 1024 : undefined;
-		if (!time) bad(param, '"points" applies to the pulse, velocity and displacement plots');
+		if (!time) bad(param, '"points" applies to the pulse, velocity, displacement and time plots');
 		if (!(Number.isInteger(v) && (v as number) >= 64 && (v as number) <= 8192)) bad(param, '"points" is a whole number from 64 to 8192');
 		return v as number;
 	}
@@ -1102,15 +1196,22 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			const at = (f: string) => `plots[${i}].${f}`;
 			if (!isObject(p)) bad(`plots[${i}]`, 'each plot is an object');
 			const o = p as Record<string, unknown>;
-			const extra = Object.keys(o).find((k) => !['id', 'quantity', 'points'].includes(k));
-			if (extra) bad(at(extra), `a plot has an id, a quantity and, for a time history, points; not "${extra}"`);
+			const extra = Object.keys(o).find((k) => !['id', 'quantity', 'points', 'channels', 'window_s'].includes(k));
+			if (extra) bad(at(extra), `a plot has an id, a quantity, points for a time history, and channels and window_s for the samples as they come; not "${extra}"`);
 			const id = o.id;
 			if (!(typeof id === 'string' && id.length >= 1 && [...id].length <= 64)) bad(at('id'), 'a plot\'s "id" is text of 1 to 64 characters');
 			if (plots.some((q) => q.id === id)) bad(at('id'), `the plot id "${id as string}" is used twice; each plot's id is its own`);
 			const quantity = typeof o.quantity === 'string' && (QUANTITIES as string[]).includes(o.quantity) ? (o.quantity as SrsQuantity) : null;
 			if (!quantity) bad(at('quantity'), `a plot's "quantity" is one of ${QUANTITIES.join(', ')}`);
 			const points = pointsOf(quantity, o.points, at('points'));
-			plots.push(points === undefined ? { id: id as string, quantity: quantity! } : { id: id as string, quantity: quantity!, points });
+			if (o.channels != null && !LIVE_QUANTITIES.includes(quantity!)) bad(at('channels'), '"channels" applies to time and spectrogram plots only');
+			plots.push({
+				id: id as string,
+				quantity: quantity!,
+				...(points === undefined ? {} : { points }),
+				...(o.channels == null ? {} : { channels: o.channels as SrsSubscribePlot['channels'] }),
+				...windowOf(quantity!, o.window_s as number | undefined, (m) => bad(at('window_s'), m))
+			});
 		});
 		return { rate, plots };
 	}
@@ -1206,7 +1307,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				if (r.state === 'finished') refuse('refused', 'run_finished', 'This run has finished; reset or configure again to run.', { outcome: r.end?.outcome });
 				if (r.state !== 'configured' && r.state !== 'blocked') wrongState(r, 'Arming');
 				notWhileOther();
-				arm(r, ack as string | undefined);
+				arm(r, ack as string | undefined, params.above_spec_confirmed === true);
 				stateChanged();
 				return stateOf(r);
 			},

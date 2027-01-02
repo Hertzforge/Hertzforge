@@ -7,16 +7,19 @@
 	 * it under. A row is off until switched on. Rows are selected by their number, and an edit to
 	 * one selected row reaches every selected row. The rows are the channel table's: a role or a
 	 * unit changed here is changed in the table, which the setup applies with it, and the File menu
-	 * saves and opens it. The wiring to the hardware is the channel table's, beside it.
+	 * saves and opens it. Inputs and drives are on tabs of their own. The wiring to the hardware is the channel table's, beside it.
 	 */
+	import ChannelTabs, { type ChannelTab } from '../ChannelTabs.svelte';
+	import SideScroll from '../SideScroll.svelte';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { ChannelRow } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, within, type RowSelection } from '$lib/tables/selection';
 	import TableFileMenu from '$lib/tables/TableFileMenu.svelte';
 	import { pathName, type FileResult } from '$lib/tables/tableFiles';
-	import { rolesFor, type RowEdit } from '../table';
+	import { outputRow, rolesFor, tabRows, type RowEdit } from '../table';
 	import { assignRole, ceilingNote, channelReasons, MIMO_ROLES, roleOf, UNIT_CHOICES, type MimoRole } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
 
@@ -41,9 +44,35 @@
 	let fileResults = $state<FileResult[]>([]);
 
 	$effect(() => {
-		const count = sized.length;
-		if (sel.rows.some((r) => r >= count)) sel = within(sel, count);
+		const rows = shown.length;
+		if (sel.rows.some((r) => r >= rows)) sel = within(sel, rows);
 	});
+
+	let tab = $state<ChannelTab>('inputs');
+	/** The positions in the table of the rows on the tab. The rows selected are positions on the tab. */
+	const shown = $derived(tabRows(sized, tab));
+	const reached = (i: number) => reach(sel, shown.indexOf(i)).map((p) => shown[p]);
+	const selected = () => sel.rows.map((p) => shown[p]);
+
+	function show(next: ChannelTab) {
+		if (next === tab) return;
+		tab = next;
+		sel = NO_SELECTION;
+		skippedNote = null;
+	}
+
+	/** A tab's number of rows, and the errors and warnings on them. */
+	function side(id: ChannelTab) {
+		const rows = tabRows(sized, id).map((i) => sized[i].row);
+		const own = (r: ChannelRow) => {
+			if (!r.enabled) return [0, 0];
+			const role = roleOf(r, d);
+			const of = (map: Record<string, string[]>) => (map[`channel.${r.index}`] ?? []).length + (role === 'reference' || role === 'monitor' ? 0 : under(`${role}.${r.index}`, map).length);
+			return [of(E), of(W)];
+		};
+		const found = rows.map(own);
+		return { rows: rows.length, errors: found.reduce((n, f) => n + f[0], 0), warnings: found.reduce((n, f) => n + f[1], 0) };
+	}
 
 	const at = (k: string) => E[k] ?? [];
 	const under = (prefix: string, map: Record<string, string[]>) =>
@@ -74,7 +103,7 @@
 	};
 
 	function edit(i: number, e: RowEdit) {
-		const rows = reach(sel, i);
+		const rows = reached(i);
 		const { skipped } = acq.editRows(rows, e);
 		skippedNote = skipped ? `${skipped} of ${rows.length} rows ${skipped === 1 ? 'does' : 'do'} not take that.` : null;
 	}
@@ -82,7 +111,7 @@
 	/** A test role for the row at `i`, or for every selected row when `i` is one of them. */
 	function setRole(i: number, role: MimoRole) {
 		if (locked) return;
-		const rows = reach(sel, i);
+		const rows = reached(i);
 		acq.materializeTable();
 		let skipped = 0;
 		for (const p of rows) {
@@ -95,6 +124,12 @@
 			assignRole(r, role, d);
 		}
 		skippedNote = skipped ? `${skipped} of ${rows.length} rows ${skipped === 1 ? 'does' : 'do'} not take that: an input is never a drive, and an output is only a drive.` : null;
+		// a row made a drive, or an input again, is now on the other tab
+		const now = acq.sized[i];
+		if (now && outputRow(now) !== (tab === 'outputs')) {
+			sel = NO_SELECTION;
+			tab = outputRow(now) ? 'outputs' : 'inputs';
+		}
 	}
 
 	function loadShaker(ch: number) {
@@ -171,17 +206,19 @@
 			<span><strong class="num">{sel.rows.length}</strong> rows selected. An edit to one of them reaches all {sel.rows.length}.</span>
 			{#if skippedNote}<span class="skipped">{skippedNote}</span>{/if}
 			<span class="aq-spacer"></span>
-			<button class="btn sm" disabled={locked} onclick={() => acq.editRows(sel.rows, { field: 'enabled', value: true })}>On</button>
-			<button class="btn sm" disabled={locked} onclick={() => acq.editRows(sel.rows, { field: 'enabled', value: false })}>Off</button>
+			<button class="btn sm" disabled={locked} onclick={() => acq.editRows(selected(), { field: 'enabled', value: true })}>On</button>
+			<button class="btn sm" disabled={locked} onclick={() => acq.editRows(selected(), { field: 'enabled', value: false })}>Off</button>
 			<button class="btn ghost sm" onclick={() => ((sel = NO_SELECTION), (skippedNote = null))}>Clear Selection</button>
 		</div>
 	{/if}
 
 	<input type="file" accept=".json,application/json" class="visually-hidden" bind:this={fileInput} onchange={onShakerFile} tabindex="-1" aria-hidden="true" />
 
+	<ChannelTabs {tab} sides={{ inputs: side('inputs'), outputs: side('outputs') }} controls="mimo-tab-rows" id="mimo-tab" onchange={show} />
+
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
+	<div id="mimo-tab-rows" role="tabpanel" aria-labelledby="mimo-tab-{tab}">
+	<SideScroll label="Test channels" onkeydown={(e) => e.key === 'Escape' && sel.rows.length && ((sel = NO_SELECTION), (skippedNote = null))}>
 		<table class="aq-table roles" data-testid="mimo-channel-table">
 			<thead>
 				<tr>
@@ -189,22 +226,25 @@
 					<th class="c-on">On</th>
 					<th>Name</th>
 					<th>Role</th>
-					<th>Unit</th>
-					<th class="num">Sensitivity</th>
+					{#if tab === 'inputs'}
+						<th>Unit</th>
+						<th class="num">Sensitivity</th>
+					{/if}
 					<th>For This Role</th>
 				</tr>
 			</thead>
 			<tbody>
-				{#each sized as s, i (i)}
+				{#each shown as i, p (i)}
+					{@const s = sized[i]}
 					{@const r = s.row}
 					{@const role = roleOf(r, d)}
 					{@const rf = rowFindings(r)}
 					{@const key = String(r.index)}
-					{@const picked = isSelected(sel, i)}
+					{@const picked = isSelected(sel, p)}
 					{@const choices = rolesOf(s.direction)}
 					<tr class:off={!r.enabled} class:picked data-testid="mimo-row-{r.index}" data-role={role} data-on={r.enabled}>
 						<td class="num">
-							<button class="pick num" class:on={picked} aria-pressed={picked} aria-label="Select channel {r.index}" title="Select. Shift selects a run; Cmd or Ctrl adds or takes away one." data-testid="mimo-pick-{r.index}" onclick={(e) => ((sel = pick(sel, i, pickHow(e))), (skippedNote = null))}>
+							<button class="pick num" class:on={picked} aria-pressed={picked} aria-label="Select channel {r.index}" title="Select. Shift selects a run; Cmd or Ctrl adds or takes away one." data-testid="mimo-pick-{r.index}" onclick={(e) => ((sel = pick(sel, p, pickHow(e))), (skippedNote = null))}>
 								{#if picked}<svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true"><path d="M2.5 6.2l2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
 								{r.index}
 							</button>
@@ -223,20 +263,14 @@
 								{#each choices as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
 							</select>
 						</td>
+						{#if tab === 'inputs'}
 						<td>
-							{#if role === 'drive'}
-								<span class="aq-muted">V</span>
-							{:else}
-								<input class="field units" list="mimo-units" aria-label="Channel {r.index} unit" value={r.units} disabled={locked} oninput={(e) => edit(i, { field: 'units', value: e.currentTarget.value })} />
-							{/if}
+							<input class="field units" list="mimo-units" aria-label="Channel {r.index} unit" value={r.units} disabled={locked} oninput={(e) => edit(i, { field: 'units', value: e.currentTarget.value })} />
 						</td>
 						<td class="num">
-							{#if role === 'drive'}
-								<span class="aq-muted aq-small">Output</span>
-							{:else}
-								<NumberField id="mc-{i}-sens" label="Channel {r.index} sensitivity" compact unit="mV/{r.units}" value={r.sensitivity_mv_per_eu} onchange={(v) => edit(i, { field: 'sensitivity_mv_per_eu', value: v ?? NaN })} errors={Number.isFinite(r.sensitivity_mv_per_eu) ? [] : ['Enter a number.']} disabled={locked} />
-							{/if}
+							<NumberField id="mc-{i}-sens" label="Channel {r.index} sensitivity" compact unit="mV/{r.units}" value={r.sensitivity_mv_per_eu} onchange={(v) => edit(i, { field: 'sensitivity_mv_per_eu', value: v ?? NaN })} errors={Number.isFinite(r.sensitivity_mv_per_eu) ? [] : ['Enter a number.']} disabled={locked} />
 						</td>
+						{/if}
 						<td class="own">
 							{#if !r.enabled}
 								<span class="aq-muted aq-small">Off</span>
@@ -245,9 +279,7 @@
 								<div class="inline">
 									<NumberField id="mc-{r.index}-ceil" label="Ceiling" compact unit="V rms" bind:value={sd.ceiling_vrms} errors={at(`drive.${r.index}.ceiling_vrms`)} disabled={locked} testid="mimo-drive-{r.index}-ceiling" />
 									<NumberField id="mc-{r.index}-peak" label="Peak" compact unit="V pk" bind:value={sd.peak_v} errors={at(`drive.${r.index}.peak_v`)} disabled={locked} testid="mimo-drive-{r.index}-peak" />
-									<button class="btn sm ghost more" aria-expanded={!!open[r.index]} onclick={() => (open[r.index] = !open[r.index])} data-testid="mimo-drive-{r.index}-more">
-										{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}
-									</button>
+									<RowArrow open={!!open[r.index]} row={r.index} holds="abort and shaker" onclick={() => (open[r.index] = !open[r.index])} testid="mimo-drive-{r.index}-more">{sd.shaker_text.trim() ? 'Shaker record loaded' : 'Abort and shaker'}</RowArrow>
 								</div>
 							{:else if role === 'control' && d.controls[key]}
 								{@const c = d.controls[key]}
@@ -277,7 +309,7 @@
 					{#if r.enabled && role === 'drive' && open[r.index] && d.drives[key]}
 						{@const sd = d.drives[key]}
 						<tr class="aq-detail">
-							<td colspan="7">
+							<td colspan={tab === 'inputs' ? 7 : 5}>
 								<div class="detail" data-testid="mimo-drive-{r.index}-detail">
 									<NumberField id="mc-{r.index}-abort" label="Drive abort" unit="V rms" nullable="Off" fallback={Number.isFinite(sd.ceiling_vrms) ? +(sd.ceiling_vrms * 1.12).toFixed(2) : 2.5} bind:value={sd.abort_vrms} errors={at(`drive.${r.index}.abort_vrms`)} disabled={locked} help="A realized drive at this rms aborts the run. Off: the ceiling's cap is the protection." />
 									<NumberField id="mc-{r.index}-mass" label="Moving mass" unit="lb" bind:value={sd.moving_mass_lb} errors={at(`drive.${r.index}.moving_mass_lb`)} disabled={locked} help="This shaker's armature, adapter and fixturing." />
@@ -287,7 +319,7 @@
 											<button class="btn sm" disabled={locked} onclick={() => loadShaker(r.index)}>Load File</button>
 											{#if sd.shaker_text.trim()}<button class="btn sm ghost" disabled={locked} onclick={() => (sd.shaker_text = '')}>Clear</button>{/if}
 										</div>
-										<textarea class="field mono" rows="3" aria-label="Channel {r.index} shaker record" bind:value={sd.shaker_text} disabled={locked} placeholder="Paste the shaker record, or load its file. Without one, feasibility for this drive is not checked."></textarea>
+										<textarea class="field mono" rows="8" aria-label="Channel {r.index} shaker record" bind:value={sd.shaker_text} disabled={locked} placeholder="Paste the shaker record, or load its file. Without one, feasibility for this drive is not checked."></textarea>
 										<Findings items={at(`drive.${r.index}.shaker`).map((message) => ({ level: 'error' as const, message }))} />
 									</div>
 								</div>
@@ -295,11 +327,12 @@
 						</tr>
 					{/if}
 					{#if rf.length}
-						<tr class="aq-findrow"><td colspan="7"><Findings items={rf} /></td></tr>
+						<tr class="aq-findrow"><td colspan={tab === 'inputs' ? 7 : 5}><Findings items={rf} /></td></tr>
 					{/if}
 				{/each}
 			</tbody>
 		</table>
+	</SideScroll>
 	</div>
 	<datalist id="mimo-units">{#each UNIT_CHOICES as u (u)}<option value={u}></option>{/each}</datalist>
 
@@ -424,10 +457,6 @@
 		color: var(--text-2);
 	}
 
-	.more {
-		color: var(--text-2);
-	}
-
 	.detail {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(180px, 220px)) minmax(0, 1fr);
@@ -451,7 +480,7 @@
 		max-width: 260px;
 	}
 
-	@media (max-width: 1100px) {
+	@container workspace (max-width: 1016px) {
 		.detail {
 			grid-template-columns: minmax(0, 1fr);
 		}

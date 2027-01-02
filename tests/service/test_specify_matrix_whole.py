@@ -51,15 +51,21 @@ REQUESTS = [
     ('octave_bands', {'spectrum': 'Run 1', 'per_octave': 3, 'keep': True}, 'whole'),
     ('mixed_specification', {'floor': NAME}, 'a floor alone'),
     ('margin_on_tones', {'floor': NAME, 'margin_db': 3.0}, 'nothing to raise'),
+    ('add_expansion_allowance', {'specification': NAME, 'allowance': '3', 'basis': 'x', 'keep': True},
+     'phase'),
+    ('add_expansion_allowance', {'specification': NAME, 'allowance': '20-60: 3; 60-100: 6', 'basis': 'x',
+                                 'keep': True}, 'whole'),
 ]
 #: operations that take a density and give no density of it: they read it, name it or judge it, or
 #: make a matrix of their own (`test_specify_mimo`), or run the ones tried here in a chain
 READS = {
-    'add_environment_source', 'same_channels', 'issue_derivation', 'fatigue', 'drive_prediction',
+    'add_environment_source', 'state_stood', 'declare_region', 'make_component_map', 'check_component_map',
+    'compare_component_routes', 'same_channels', 'issue_derivation', 'fatigue', 'drive_prediction',
     'notch_prediction', 'specification_areas', 'check_feasibility', 'attach_article_model',
     'tailor_controls', 'tailor_feasibility', 'tailor_response', 'tailor_levels',
     'add_series_test', 'check_series_envelope', 'write_reference_folder', 'preview_lab_test',
-    'expand_field', 'derive_reference_matrix', 'derive_limit_rebuild', 'reference_from_levels',
+    'expand_field', 'map_to_component', 'derive_reference_matrix', 'derive_limit_rebuild', 'reference_from_levels',
+    'response_limits', 'take_axis', 'compare_component_test', 'correct_mass_loading',
     'derive_table_reference', 'tailor_specification', 'compare_revisions'}
 
 

@@ -239,12 +239,23 @@ async fn a_subscription_parses_to_its_result_and_refuses_what_a_quantity_does_no
         .ok(
             "sine.subscribe",
             json!({"rate_hz": 2, "plots": [{"id": "p", "quantity": "phase", "channels": [1]},
-                                           {"id": "t", "quantity": "time"}]}),
+                                           {"id": "t", "quantity": "time"},
+                                           {"id": "g", "quantity": "spectrogram"}]}),
         )
         .await;
     schema.assert_valid(&r, Some("sineSubscribeResult"));
     assert_eq!(r["plots"][1]["points"], 1024);
     assert_eq!(r["plots"][1]["channels"], "all");
+    assert_eq!(r["plots"][2]["window_s"], 30);
+    for (q, s) in [("time", 61.0), ("spectrogram", 4.0), ("thd", 5.0)] {
+        let e = c
+            .refused(
+                "sine.subscribe",
+                json!({"plots": [{"id": "p", "quantity": q, "window_s": s}]}),
+            )
+            .await;
+        assert_eq!(e["detail"]["param"], "plots[0].window_s");
+    }
     let e = c
         .refused(
             "sine.subscribe",

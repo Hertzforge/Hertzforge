@@ -14,6 +14,10 @@ export interface SourceMark {
 	class: SourceClass;
 	/** Simulated data, not hardware. */
 	simulated: boolean;
+	/** The routes of the map it came by, where it was mapped. */
+	reached?: string;
+	/** Said in place of the class, for one a map to a component gave. */
+	tag?: 'mapped';
 }
 
 interface Pattern {
@@ -37,7 +41,7 @@ const CLASS_COLORS: Record<SourceClass, string> = { field: '--series-run-measure
 
 /** What a source is in words, as they follow its name on a plot. */
 export function markWords(mark: SourceMark): string {
-	return `${mark.class.toUpperCase()}${mark.class === 'model' ? ' prediction' : ''}${mark.simulated ? ', simulated' : ''}`;
+	return `${(mark.tag ?? mark.class).toUpperCase()}${mark.class === 'model' && !mark.tag ? ' prediction' : ''}${mark.simulated ? ', simulated' : ''}${mark.reached ? `, ${mark.reached}` : ''}`;
 }
 
 const MARKERS = [null, ...MARKER_ORDER] as const;

@@ -27,20 +27,25 @@ const offer = { types: RANDOM_TYPES, cards: RANDOM_CARDS };
 const quantities = (panels: Panel[]) => panels.map((p) => (p.kind === 'plot' ? p.plot.quantity : `card:${p.card}`));
 
 describe("Random's own layout", () => {
-	it('offers its six quantities as plot types, in groups, with the channels and the lines each takes', () => {
+	it('offers its nine quantities as plot types, in groups, with the channels and the lines each takes', () => {
 		expect(RANDOM_TYPES.map((t) => [t.id, t.group, t.channels, t.time])).toEqual([
 			['control', 'frequency', false, false],
+			['control_error', 'frequency', false, false],
 			['drive', 'frequency', false, false],
 			['response', 'frequency', true, false],
 			['time', 'time', true, true],
+			['spectrogram', 'frequency', true, false],
+			['frf', 'frequency', false, false],
 			['coherence', 'frequency', false, false],
 			['readings', 'numbers', false, false]
 		]);
 		expect(RANDOM_TYPES[0].words).toBe('Control and Reference');
 		expect(RANDOM_TYPES[0].families).toEqual(['measured', 'reference', 'tolerance', 'abort']);
-		expect(RANDOM_TYPES[1].families).toEqual(['drive']);
-		expect(RANDOM_TYPES[2].families).toEqual(['measured', 'limit']);
-		expect(RANDOM_TYPES[5].families).toBeUndefined();
+		expect(RANDOM_TYPES[1].words).toBe('Control Error');
+		expect(RANDOM_TYPES[1].families).toEqual(['measured', 'limit', 'reference', 'tolerance', 'abort']);
+		expect(RANDOM_TYPES[2].families).toEqual(['drive']);
+		expect(RANDOM_TYPES[3].families).toEqual(['measured', 'limit']);
+		expect(RANDOM_TYPES[8].families).toBeUndefined();
 		expect(RANDOM_TYPES.every((t) => t.help.length > 0)).toBe(true);
 	});
 
@@ -58,7 +63,7 @@ describe("Random's own layout", () => {
 		}
 		expect(l.dock.side).toBe('right');
 		expect(l.dock.cards.map((c) => [c.kind, c.open, c.shown])).toEqual(RANDOM_CARDS.map((k) => [k, true, true]));
-		expect(plotTitle((limits as Extract<Panel, { kind: 'plot' }>).plot, RANDOM_TYPES[2])).toBe('Response Spectra: limited channels');
+		expect(plotTitle((limits as Extract<Panel, { kind: 'plot' }>).plot, RANDOM_TYPES[3])).toBe('Response Spectra: limited channels');
 	});
 
 	it('numbers new pages and panels past every number used', () => {
@@ -150,7 +155,8 @@ describe('reading a kept layout', () => {
 			['run', true, true],
 			['level', true, false],
 			['readings', true, true],
-			['inputs', true, true]
+			['inputs', true, true],
+			['review', true, true]
 		]);
 	});
 

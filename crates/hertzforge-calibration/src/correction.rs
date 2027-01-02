@@ -43,6 +43,24 @@ impl Correction {
         self.gain * nominal + self.offset_v
     }
 
+    /// The correction at `rate_hz`, of one measured at `measured_hz` on a channel whose
+    /// gain changes by `gain_per_hz`. Unchanged where either is not known.
+    pub fn at_rate(
+        &self,
+        measured_hz: Option<f64>,
+        gain_per_hz: Option<f64>,
+        rate_hz: f64,
+    ) -> Correction {
+        let change = match (measured_hz, gain_per_hz) {
+            (Some(m), Some(k)) => k * (rate_hz - m),
+            _ => 0.0,
+        };
+        Correction {
+            gain: self.gain + change,
+            offset_v: self.offset_v,
+        }
+    }
+
     /// Whether the numbers can be used: a finite, positive gain and a finite
     /// offset.
     pub fn check(&self) -> Result<(), String> {

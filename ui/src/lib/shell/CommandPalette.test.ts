@@ -36,6 +36,7 @@ describe('the search box', () => {
 			catalog: null,
 			control: { isOpen: true },
 			analysis: { isOpen: true },
+			project: { bringing: null },
 			sim: { canStart: true, runState: 'idle', profile: null, values: {} },
 			tests: { types: TEST_TYPES, canChoose: () => true },
 			workspaces: WORKSPACES,
@@ -45,6 +46,6 @@ describe('the search box', () => {
 		expect(rows).toContain('ws:simulate');
 		expect(rows).toContain('random:start');
 		// the commands that act: each is the shell's own, or a run's whose screen is in Acquire & Control
-		expect(rows.filter((id) => /^act:/.test(id) && !/^act:(new-project|retry|update|theme-\w+)$/.test(id))).toEqual([]);
+		expect(rows.filter((id) => /^act:/.test(id) && !/^act:(new-project|project-details|retry|update|theme-\w+|pane-\w+)$/.test(id))).toEqual([]);
 	});
 });

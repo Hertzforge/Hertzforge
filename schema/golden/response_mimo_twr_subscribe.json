@@ -58,6 +58,7 @@
   "quantities": [
    "reference",
    "response",
+   "control_error",
    "error",
    "envelope",
    "drive",

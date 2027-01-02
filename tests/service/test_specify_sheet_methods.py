@@ -54,6 +54,9 @@ NOT_HOW = {
     'low_level_origin': 'where a run read for its cross terms came from',
     'level_at': 'which control has which level', 'tracked': 'how one record is read', 'rotations': 'a unit', 'states': 'which motions',
     'form': 'how the damage is inverted', 'span': 'which lines',
+    # Derive Single-Axis Specifications takes each record alone; its levels are combined after it
+    'way': 'how an axis is taken from one matrix', 'history_way': 'how it is taken from one history',
+    'cross_axis': 'how the motion along the other axes is held in the test',
     **{f'state_{each}': 'which motions' for each in ('x', 'y', 'z', 'rx', 'ry', 'rz')}}
 COMBINING = {each.op for stage, offers in STAGE_OPERATIONS.items() if stage == 'combine'
              for each in offers} | {'project.derive_table_reference', 'project.damage_test'}

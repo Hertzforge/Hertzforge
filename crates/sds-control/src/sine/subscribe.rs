@@ -6,17 +6,20 @@
 
 use super::view::{self, SineView};
 use crate::codec::Arrays;
+use crate::history;
 use crate::protocol::{num, MethodError};
 use serde_json::{json, Map, Value};
 
 /// The quantities, in the order the result lists them.
-pub const QUANTITIES: [&str; 9] = [
+pub const QUANTITIES: [&str; 11] = [
     "control",
+    "control_error",
     "drive",
     "response",
     "phase",
     "thd",
     "time",
+    "spectrogram",
     "identification",
     "law",
     "readings",
@@ -34,11 +37,13 @@ pub const MAX_POINTS: usize = 8192;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quantity {
     Control,
+    ControlError,
     Drive,
     Response,
     Phase,
     Thd,
     Time,
+    Spectrogram,
     Identification,
     Law,
     Readings,
@@ -48,11 +53,13 @@ impl Quantity {
     pub fn parse(name: &str) -> Option<Quantity> {
         Some(match name {
             "control" => Quantity::Control,
+            "control_error" => Quantity::ControlError,
             "drive" => Quantity::Drive,
             "response" => Quantity::Response,
             "phase" => Quantity::Phase,
             "thd" => Quantity::Thd,
             "time" => Quantity::Time,
+            "spectrogram" => Quantity::Spectrogram,
             "identification" => Quantity::Identification,
             "law" => Quantity::Law,
             "readings" => Quantity::Readings,
@@ -63,11 +70,13 @@ impl Quantity {
     pub fn name(self) -> &'static str {
         match self {
             Quantity::Control => "control",
+            Quantity::ControlError => "control_error",
             Quantity::Drive => "drive",
             Quantity::Response => "response",
             Quantity::Phase => "phase",
             Quantity::Thd => "thd",
             Quantity::Time => "time",
+            Quantity::Spectrogram => "spectrogram",
             Quantity::Identification => "identification",
             Quantity::Law => "law",
             Quantity::Readings => "readings",
@@ -76,7 +85,10 @@ impl Quantity {
 
     /// Whether `channels` applies.
     pub fn has_channels(self) -> bool {
-        matches!(self, Quantity::Response | Quantity::Phase | Quantity::Time)
+        matches!(
+            self,
+            Quantity::Response | Quantity::Phase | Quantity::Time | Quantity::Spectrogram
+        )
     }
 }
 
@@ -129,6 +141,8 @@ pub struct Plot {
     pub quantity: Quantity,
     pub channels: Option<Channels>,
     pub points: Option<usize>,
+    /// The newest seconds a `time` plot or a `spectrogram` shows.
+    pub window_s: Option<f64>,
 }
 
 /// What one connection asked to be sent, every default filled in.
@@ -207,14 +221,16 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
         let o = p
             .as_object()
             .ok_or_else(|| bad(&format!("plots[{i}]"), "each plot is an object"))?;
-        if let Some(k) = o
-            .keys()
-            .find(|k| !matches!(k.as_str(), "id" | "quantity" | "channels" | "points"))
-        {
+        if let Some(k) = o.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "id" | "quantity" | "channels" | "points" | "window_s"
+            )
+        }) {
             return Err(bad(
                 &at(k),
                 format!(
-                    "a plot takes \"id\", \"quantity\", \"channels\" and \"points\", not \"{k}\""
+                    "a plot takes \"id\", \"quantity\", \"channels\", \"points\" and \"window_s\", not \"{k}\""
                 ),
             ));
         }
@@ -276,7 +292,7 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
                 return Err(bad(
                     &at("channels"),
                     format!(
-                        "\"channels\" applies to response, phase and time plots, not to {}",
+                        "\"channels\" applies to response, phase, time and spectrogram plots, not to {}",
                         quantity.name()
                     ),
                 ))
@@ -309,6 +325,7 @@ pub fn parse(params: &Map<String, Value>) -> Result<Option<Subscription>, Method
             quantity,
             channels,
             points,
+            window_s: history::parse_window(quantity.name(), o.get("window_s"), &at("window_s"))?,
         });
     }
     Ok(Some(Subscription { rate_hz, plots }))
@@ -339,6 +356,9 @@ pub fn result_json(sub: Option<&Subscription>) -> Value {
             if let Some(n) = p.points {
                 m.insert("points".into(), Value::from(n));
             }
+            if let Some(s) = p.window_s {
+                m.insert("window_s".into(), num(s));
+            }
             Value::Object(m)
         })
         .collect();
@@ -364,6 +384,10 @@ pub fn data_json(v: &SineView, sub: &Subscription, arrays: &mut Arrays) -> Value
                     Value::Null,
                     vec![view::control_view(f, &v.control_unit, arrays)],
                 ),
+                Quantity::ControlError => (
+                    Value::Null,
+                    vec![view::control_error_view(f, &v.channels, arrays)],
+                ),
                 Quantity::Drive => (Value::Null, vec![view::drive_view(f, arrays)]),
                 Quantity::Thd => (Value::Null, vec![view::thd_view(f, arrays)]),
                 Quantity::Identification => (
@@ -372,7 +396,7 @@ pub fn data_json(v: &SineView, sub: &Subscription, arrays: &mut Arrays) -> Value
                 ),
                 Quantity::Law => (Value::Null, vec![view::law_reading(v)]),
                 Quantity::Readings => (Value::Null, vec![view::run_reading(v)]),
-                Quantity::Response | Quantity::Phase | Quantity::Time => {
+                Quantity::Response | Quantity::Phase | Quantity::Time | Quantity::Spectrogram => {
                     let positions = p.channels.as_ref().unwrap_or(&Channels::All).resolve(v);
                     let ids = Value::Array(
                         positions
@@ -385,6 +409,26 @@ pub fn data_json(v: &SineView, sub: &Subscription, arrays: &mut Arrays) -> Value
                         .map(|pos| {
                             let c = &v.channels[*pos];
                             match p.quantity {
+                                Quantity::Time if p.window_s.is_some() && v.history.is_some() => {
+                                    history::time(
+                                        v.history.as_deref(),
+                                        c.index,
+                                        &view::channel_title(c),
+                                        &c.unit,
+                                        p.window_s,
+                                        p.points.unwrap_or(DEFAULT_POINTS),
+                                        arrays,
+                                    )
+                                }
+                                Quantity::Spectrogram => history::plot(
+                                    v.history.as_deref(),
+                                    c.index,
+                                    &view::channel_title(c),
+                                    &c.unit,
+                                    p.window_s,
+                                    view::band(f),
+                                    arrays,
+                                ),
                                 Quantity::Time => view::time_view(
                                     f,
                                     c,

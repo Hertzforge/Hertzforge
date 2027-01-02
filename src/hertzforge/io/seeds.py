@@ -595,11 +595,19 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
             leave('Sweeps at full level', silent, 'The draft keeps its own; set it there')
         else:
             _put(sets, 'schedule.levels_db', list(RUN_UP_DB))
-            _put(sets, 'schedule.per_level', {'sweeps': 1})
-            _put(sets, 'schedule.full_level', {'sweeps': count})
-            # the end of the run counts the sweeps on the way up too
-            _put(sets, 'test.end', {'sweeps': len(RUN_UP_DB) - 1 + count})
-        if sweep['direction'] != 'both' and count != 1:
+            if module == 'sine':
+                _put(sets, 'schedule.holds',
+                     [{'sweeps': 1}] * (len(RUN_UP_DB) - 1) + [{'sweeps': count}])
+            else:
+                _put(sets, 'schedule.per_level', {'sweeps': 1})
+                _put(sets, 'schedule.full_level', {'sweeps': count})
+                # the end of the run counts the sweeps on the way up too
+                _put(sets, 'test.end', {'sweeps': len(RUN_UP_DB) - 1 + count})
+        way = next((each['value'] for each in sets if each['path'] == 'test.direction'), None)
+        if module == 'sine' and sweep['direction'] in ('both', way):
+            _put(sets, 'test.path',
+                 'up_down' if sweep['direction'] == 'both' else f'every_{way}')
+        elif sweep['direction'] != 'both' and count != 1:
             leave('Direction', f'Sweep {sweep["direction"]} each time',
                   'The test turns back at each end, so every second sweep goes the other way')
         if held := stated.get('frequency_tolerance'):
@@ -607,7 +615,7 @@ def _fill_run(module: str, name: str, stated: Mapping[str, Any], sets: list[dict
                   'The test has no limit on its frequency. It moves once a control tick, and a tick '
                   f'of {1000.0 * held["longest_tick_s"]:.3g} ms or less holds this')
     elif stated['seconds'] and module not in PLAYED and not any(
-            each['path'].startswith('test.end') for each in sets):
+            each['path'].startswith(('test.end', 'schedule.holds')) for each in sets):
         leave('Time on test', f'{stated["seconds"]:g} s',
               'The seed does not fill it here: set how the test ends')
     return left
@@ -853,6 +861,7 @@ LABELS = {
     'fall_frac': ('Fall, share of the pulse', ''), 'fs_hz': ('Sample rate', 'Hz'),
     'n_pts': ('Frame', 'points'), 'exclusion_hz': ('Kept clear about a tone', 'Hz'),
     'column': ('Reference column', ''), 'mode': ('Timing between the controls', ''),
+    'composite': ('Control channels combine by', ''),
     'phase': ('Phase', 'degrees'), 'phase_specified': ('Phase is specified', ''),
     'drive': ('Drive file', ''), 'title': ('Title', ''),
     'document': ('Specification document', ''),
@@ -862,6 +871,7 @@ LABELS = {
     'full_level_s': ('Time at full level', 's'), 'full_level_pulses': ('Shocks at full level', ''),
     'full_level_duration_s': ('Time at full level', 's'), 'law': ('Control law', ''),
     'nfft': ('Identification block', 'points'),
+    'path': ('Path', ''), 'holds': ('At each level', ''),
     'per_level': ('Each level before full', ''), 'full_level': ('At full level', '')}
 #: and of a waveform's own band and rate, by the whole path: TWR has two bands
 _TWR_LABELS = {'acquisition.fs_hz': ('Sample rate', 'Hz'),
@@ -1009,12 +1019,20 @@ def value_said(key: str, value: Any) -> list[str]:
                 f'{value["hz_per_s"]:.4g} Hz a second']
     if key in ('end', 'per_level', 'full_level'):
         return [_ends_said({each: held for each, held in value.items() if held is not None})]
+    if key == 'holds':
+        return [', '.join(_ends_said(held) for held in value)]
+    if key == 'path':
+        return [{'up_down': 'Up and down', 'every_up': 'Every sweep up',
+                 'every_down': 'Every sweep down'}[value]]
     if key in ('levels_db', 'pulses'):
         return [f'{", ".join(f"{each:g}" for each in value)} {unit}'.rstrip()]
     if key == 'law':
         return [f'{value["id"].capitalize()}, its options as the module sets them']
     if key in ('title', 'column', 'document'):
         return [str(value)]
+    if key == 'composite':
+        # the words of the test's own setup
+        return [{'weighted_avg': 'Weighted average', 'min': 'Lowest channel', 'max': 'Highest channel'}[value]]
     if key in ('breakpoints', 'rows'):
         return [_row_said(row) for row in value]
     if key == 'parts':
@@ -1228,6 +1246,27 @@ def _random(obj: Any, channel: str | None, sets, protective, findings) -> list[s
     return [*profile['notes'], *_unheld(profile, findings)]
 
 
+def _control_of_axis(project: Any, name: str, sets) -> list[str]:
+    """The control that goes with the way an axis of a component was taken: how the control channels
+    combine, where they do; in words, with what a person still has to see to."""
+    from ..core.component_configuration import COMPOSITES, ways_of
+    from ..core.single_axis import WAYS
+
+    ways = ways_of(project, name)
+    if not ways:
+        return []
+    said = '; '.join(dict.fromkeys(WAYS[each].control for each in ways))
+    modes = {COMPOSITES.get(each) for each in ways}
+    if len(modes) > 1:
+        return [(f'its records were taken along the axis in ways that go with different controls ({said}): '
+                 'choose how the control channels combine')]
+    (mode,) = modes
+    if mode is None:
+        return [f'its axis goes with {said}: name that channel alone as the control']
+    _put(sets, 'control.composite', mode)
+    return [f'its axis goes with {said}: name those channels as the controls, each of one weight']
+
+
 def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str]:
     profile = sc.sine_profile(obj, channel)
     rows = sc.motion_rows(profile['rows'])
@@ -1242,7 +1281,7 @@ def _sine(obj: Any, channel: str | None, sets, protective, findings) -> list[str
     if profile['abort_db'] is not None:
         _guard(protective, 'profile.abort_db', profile['abort_db'],
                'The abort band, dB below and above the profile')
-    _test(profile['test'], sets)
+    _test(profile['test'], sets, 'sine')
     return [*profile['notes'], *_dwells(profile['test']), *_unheld(profile, findings)]
 
 
@@ -1253,7 +1292,7 @@ def _dwells(test: Mapping[str, Any]) -> list[str]:
     return [f'The time at full level, {test["end"]["seconds"]:g} s, is how long the specified tone lasts.']
 
 
-def _test(test: Mapping[str, Any], sets) -> None:
+def _test(test: Mapping[str, Any], sets, module: str = 'mimo_sine') -> None:
     """A Sine test's members, one by one: the draft keeps how its run ends, which a
     specification's one pass at full level does not say, but for a dwell, whose time it states."""
     for key in ('kind', 'band_hz', 'rate', 'start_hz', 'direction', 'freq_hz'):
@@ -1263,6 +1302,10 @@ def _test(test: Mapping[str, Any], sets) -> None:
         # its time is at full level, and a level of a dwell is held for seconds and not for sweeps
         full = test['end']['seconds']
         _put(sets, 'schedule.levels_db', list(RUN_UP_DB))
+        if module == 'sine':
+            _put(sets, 'schedule.holds',
+                 [{'seconds': PER_LEVEL_S}] * (len(RUN_UP_DB) - 1) + [{'seconds': full}])
+            return
         _put(sets, 'schedule.per_level', {'seconds': PER_LEVEL_S})
         _put(sets, 'schedule.full_level', {'seconds': full})
         _put(sets, 'test.end', {'seconds': (len(RUN_UP_DB) - 1) * PER_LEVEL_S + full})
@@ -1909,7 +1952,8 @@ def _seed(project: Any, name: str, module: str, channel: str | None, record: int
         elif module.startswith('mimo') or module == 'playback':
             _every_control(channel)
         if module == 'random':
-            notes = _random(obj, channel, sets, protective, findings)
+            notes = [*_random(obj, channel, sets, protective, findings),
+                     *_control_of_axis(project, name, sets)]
         elif module == 'sine':
             notes = _sine(obj, channel, sets, protective, findings)
         elif module == 'srs':

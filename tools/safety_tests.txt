@@ -500,6 +500,8 @@ sds-control             tests/mimo_service.rs                  mimo_random_no_co
 hertzforge-engine       src/health.rs                          period_jitter_flagged_when_starved                        late-tick      a starved loop's period jitter is flagged
 hertzforge-engine       src/health.rs                          compute_overrun_flagged                                   late-tick      a tick over its compute budget is flagged
 hertzforge-engine       tests/safety_gates.rs                  a_stalled_tick_still_polls_the_watchdog_and_still_feeds_the_drive  late-tick  a stalled tick still runs the watchdog and the drive
+hertzforge-engine       tests/safety_gates.rs                  a_tick_later_than_the_station_allows_ends_the_run          late-tick  a late tick is a fault, past a share of the drive a station holds
+hertzforge-engine       src/scheduler.rs                       a_tick_may_be_late_by_what_the_station_holds_and_no_later  late-tick  a late tick is a fault, past a share of the drive a station holds
 hertzforge-engine       src/ring.rs                            full_ring_drops_and_counts_overruns                       late-tick      a full input ring counts its overruns
 hertzforge-random       tests/scheduling_fault_rule.rs         a_hardware_station_never_retries_a_scheduling_fault       late-tick      a hardware station never retries a scheduling fault
 hertzforge-random       tests/scheduling_fault_rule.rs         the_plant_loop_carries_the_station_it_armed_against       late-tick      the scheduling rule follows the station armed against
@@ -545,7 +547,7 @@ hertzforge-random       tests/one_drive_row.rs                 two_drive_rows_ar
 hertzforge-random       tests/station_rate_adoption.rs         an_unusable_reported_rate_is_refused_not_ignored          arm-gate       an unusable station rate is refused
 hertzforge-sine         tests/arm_gate_consulted.rs            sine_arm_refuses_an_unproven_clock_with_the_gates_typed_reason  arm-gate  Sine consults the arm gate
 hertzforge-sine         tests/rate_honesty.rs                  a_backend_that_answers_zero_hz_refuses_arm                arm-gate       a station answering zero hertz is refused
-hertzforge-sine         tests/tracking_lag_gate.rs             arm_refuses_a_configuration_the_check_rejects             arm-gate       Sine refuses a configuration its tracking check rejects
+hertzforge-sine         tests/tracking_lag_gate.rs             arm_suits_the_filter_to_the_sweep_and_refuses_only_what_none_can_follow  arm-gate  Sine refuses a sweep no tracking filter can follow
 hertzforge-sine         tests/review_hold.rs                   a_passing_gate_parks_at_awaiting_review_and_drives_nothing  arm-gate    a Sine run parked for review drives nothing
 hertzforge-shock-host   tests/arm_gate_consulted.rs            shock_arm_refuses_a_device_closes_loop_backend_with_the_gates_typed_reason  arm-gate  shock consults the arm gate
 hertzforge-shock-host   tests/rate_adoption_and_cold_task.rs   a_firer_with_no_actual_rate_refuses_to_arm                arm-gate       a shock firer with no rate is refused
@@ -878,8 +880,12 @@ hertzforge-hal-dt9837   src/ring.rs                            the_writer_never_
 hertzforge-hal-dt9837   src/ring.rs                            the_service_thread_stops_the_output_and_writes_zero_on_underrun underrun  a DT9837A output that runs dry is stopped at 0 V
 hertzforge-hal-dt9837   src/ring.rs                            the_service_thread_stops_the_output_and_writes_zero_on_a_silent_writer underrun  a DT9837A output whose writer goes silent is stopped at 0 V
 hertzforge-hal-dt9837   tests/emulated_backend.rs              a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why underrun  a stalled DT9837A writer ends at 0 V and the run hears why
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_stalled_loop_fades_the_drive_out_and_the_next_run_needs_no_restart underrun  a stalled DT9837A loop fades its drive out: no step, no held level, no restart
+hertzforge-hal-dt9837   tests/emulated_backend.rs              ending_a_run_while_it_fades_lets_the_fade_finish underrun  stopping or aborting a fading DT9837A output does not cut it
+hertzforge-hal-dt9837   src/ring.rs                            a_kept_output_fades_out_with_nobody_watching underrun  a DT9837A output fades to zero with no thread left to watch it
 hertzforge-hal-dt9837   src/ring.rs                            drive_past_the_ceiling_is_clipped_and_counted             drive-ceiling  DT9837A drive past the row's ceiling is clipped
 hertzforge-hal-dt9837   src/config.rs                          the_drive_ceiling_is_the_rows_volts_and_never_past_ten    drive-ceiling  the DT9837A drive ceiling is the row's volts and never past 10 V
+hertzforge-hal-dt9837   src/multirate.rs                       an_arm_the_running_module_refuses_leaves_the_drive_and_the_record_whole stop-ramp  a DT9837A run that goes on from window to window plays its drive with no break at the joins
 hertzforge-hal-dt9837   tests/emulated_backend.rs              stop_tapers_the_drive_to_zero_over_250_ms                 stop-ramp  a DT9837A stop tapers the drive to zero at the pin
 hertzforge-hal-dt9837   tests/engine_loopback.rs               a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero stop-ramp  an engine run on the DT9837A ends with the drive tapered to zero
 hertzforge-hal-dt9837   tests/emulated_backend.rs              abort_tapers_the_drive_to_zero_within_25_ms               abort-to-zero  a DT9837A abort takes the drive to zero within 25 ms
@@ -887,13 +893,19 @@ hertzforge-hal-dt9837   tests/emulated_backend.rs              an_input_at_98_pe
 hertzforge-hal-dt9837   tests/emulated_backend.rs              an_input_overrun_is_an_error_not_skipped_data             run-thread-failure  a DT9837A input overrun ends the run, never skipped data
 hertzforge-hal-dt9837   tests/emulated_backend.rs              an_unplug_mid_run_is_disconnected                         dropped-controller  a DT9837A unplugged mid-run is Disconnected
 hertzforge-hal-dt9837   src/error.rs                           a_device_gone_code_maps_to_disconnected_and_an_ordinary_one_to_io dropped-controller  the uldaq link-lost codes map to Disconnected
-hertzforge-hal-dt9837   src/backend.rs                         a_real_card_never_claims_a_shared_clock_or_an_abort_bound arm-gate  a real DT9837A never claims a shared clock or an abort bound
-hertzforge-hal-dt9837   src/clock.rs                           a_real_module_is_unknown_while_the_table_is_empty         arm-gate  a real DT9837A's clock is unknown until proven
+hertzforge-hal-dt9837   src/backend.rs                         a_real_card_never_claims_a_shared_clock_nor_a_bound_nobody_timed arm-gate  a real DT9837A claims no shared clock, and no abort bound on a driver never timed
+hertzforge-hal-dt9837   src/backend.rs                         a_real_cards_abort_bound_is_past_every_stop_timed_and_only_where_timed arm-gate  a real DT9837A's abort bound is past every stop timed, at the rates timed only
+hertzforge-hal-dt9837   src/clock.rs                           a_real_module_is_shared_only_as_it_was_measured          arm-gate  a real DT9837A's clock is shared only where it was measured
 hertzforge-hal-dt9837   src/clock.rs                           only_an_exact_match_is_shared                             arm-gate  only an exact proven DT9837A key claims a shared clock
 hertzforge-hal-dt9837   src/backend.rs                         caps_before_open_claim_nothing                            arm-gate  a DT9837A backend claims nothing before it is open
 hertzforge-hal-dt9837   src/backend.rs                         a_drive_configuration_with_split_or_sub_10_khz_rates_is_refused arm-gate  a DT9837A drive plan at split or sub-10 kHz rates is refused
 hertzforge-hal-dt9837   tests/emulated_backend.rs              a_drive_configuration_below_10_khz_is_refused_with_its_reason arm-gate  a DT9837A drive plan below 10 kHz is refused by name
+hertzforge-hal-dt9837   src/backend.rs                          a_still_sensor_settles_alike_on_both_ranges               arm-gate  a still sensor is ready on either range, and a drifting one on neither
 hertzforge-hal-dt9837   tests/emulated_backend.rs              iepe_inputs_settle_before_arm_returns                     arm-gate  DT9837A IEPE inputs settle before arm returns
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_open_or_shorted_sensor_refuses_the_arm_by_name_and_its_power_goes_off arm-gate  an open or shorted sensor on a DT9837A input refuses the arm by name
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_cable_that_loses_its_sensor_between_runs_is_open_at_the_next_arm arm-gate  a DT9837A cable that lost its sensor after a run refuses the next arm
+hertzforge-hal-dt9837   tests/emulated_backend.rs              sensors_are_judged_the_same_right_after_a_run             arm-gate  a DT9837A sensor check right after a run gives the same verdicts
+hertzforge-hal-dt9837   tests/emulated_backend.rs              turning_sensor_power_off_at_close_never_pulses_the_output stop-ramp  turning DT9837A sensor power off at close never pulses the output
 hertzforge-hal-dt9837   src/config.rs                          a_row_needing_more_than_ten_volts_is_refused_by_name      arm-gate  a DT9837A row needing more than 10 V is refused
 hertzforge-hal-dt9837   tests/emulated_backend.rs              a_row_over_ten_volts_is_refused                           arm-gate  a DT9837A row over 10 V is refused at configure
 hertzforge-hal-dt9837   src/config.rs                          a_fifth_input_row_and_a_second_drive_row_are_refused      arm-gate  rows past the DT9837A's channels are refused
@@ -910,6 +922,9 @@ hertzforge-hal-dt9837   tests/emulated_backend.rs              a_panic_in_the_ou
 hertzforge-hal-dt9837   src/backend.rs                         a_service_that_cannot_start_leaves_no_output_running      run-thread-failure  a DT9837A output service that cannot start leaves no output running
 hertzforge-hal-dt9837   tests/emulated_backend.rs              a_reader_one_sample_past_a_ring_behind_is_an_overrun      run-thread-failure  a DT9837A input one sample past a ring behind is an overrun
 hertzforge-hal-dt9837   tests/emulated_backend.rs              an_overload_stays_latched_across_starts_until_the_next_configure overload  a DT9837A overload stays latched until the next configure
+hertzforge-hal-dt9837   tests/emulated_backend.rs              runs_after_the_first_never_restart_the_output_and_it_never_pulses stop-ramp  a DT9837A output is started once per opening, so a new run never pulses it
+hertzforge-hal-dt9837   tests/emulated_backend.rs              no_way_of_ending_the_output_pulses_it stop-ramp  no way of ending a DT9837A output writes 0 V while the card still plays
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_prefill_plays_whole_on_a_kept_output                    stop-ramp  drive written before a DT9837A run starts is held off the pin until it starts
 hertzforge-hal-dt9837   src/driver.rs                          only_the_link_lost_codes_count_as_device_gone             dropped-controller  every uldaq link-lost code counts as the module gone
 hertzforge-hal-dt9837   src/conformance.rs                     openlayers::stop_tapers_the_drive_to_zero_over_250_ms stop-ramp  a DT9837A stop on DT-Open Layers tapers the drive to zero at the pin
 hertzforge-hal-dt9837   src/conformance.rs                     openlayers::abort_tapers_the_drive_to_zero_within_25_ms abort-to-zero  a DT9837A abort on DT-Open Layers takes the drive to zero within 25 ms
@@ -924,12 +939,27 @@ hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_row
 hertzforge-hal-dt9837   src/openlayers/tests.rs                output_buffers_carry_the_rings_drive_and_zeros_where_unwritten underrun  DT-Open Layers output buffers carry the ring, zeros where unwritten, never old drive
 hertzforge-hal-dt9837   src/openlayers/tests.rs                a_dry_ready_queue_is_an_underrun underrun  a DT-Open Layers D/A whose ready queue runs dry is an underrun
 hertzforge-hal-dt9837   src/openlayers/tests.rs                a_buffer_handed_past_the_loops_frontier_is_an_underrun underrun  a DT-Open Layers D/A handed frames the loop never wrote is an underrun, not silent zeros
-hertzforge-hal-dt9837   src/openlayers/tests.rs                stop_ends_at_a_zero_volt_single_value abort-to-zero  a DT-Open Layers stop leaves the D/A at a 0 V single value
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_stop_in_the_middle_of_drive_ends_at_zero_volts abort-to-zero  a DT-Open Layers stop in the middle of drive leaves the D/A at 0 V
+hertzforge-hal-dt9837   src/openlayers/tests.rs                an_output_that_stopped_by_itself_is_brought_down_by_zeros abort-to-zero  a DT-Open Layers D/A that died holding a voltage is brought to 0 V
+hertzforge-hal-dt9837   src/openlayers/tests.rs                the_abort_bound_is_past_every_stop_timed_on_a_card abort-to-zero  the abort bound on DT-Open Layers is past every stop timed on a card
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_start_right_after_a_stop_plays underrun  a DT-Open Layers D/A started right after a stop does not run dry
 hertzforge-hal-dt9837   src/openlayers/tests.rs                device_removal_is_disconnected dropped-controller  a DT9837A removed under DT-Open Layers is Disconnected
 hertzforge-hal-dt9837   src/openlayers/tests.rs                input_buffers_arrive_in_order_and_an_overrun_is_an_error run-thread-failure  a DT-Open Layers A/D that stops on its own is an overrun error
 hertzforge-hal-dt9837   src/openlayers/tests.rs                lists_every_board_and_refuses_one_that_is_not_a_dt9837a_by_name arm-gate  DT-Open Layers refuses a board that is not a DT9837A, by name
 hertzforge-hal-dt9837   src/openlayers/tests.rs                an_sdk_whose_constants_do_not_match_refuses_to_open arm-gate  a DataAcq SDK whose constants do not match is refused at open
-hertzforge-hal-dt9837   src/openlayers/tests.rs                a_real_card_on_open_layers_is_keyed_by_its_binding_and_never_shared arm-gate  a DT9837A on DT-Open Layers never claims a shared clock
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_real_card_on_open_layers_is_keyed_by_its_binding_and_not_shared_untested arm-gate  a DT9837A on DT-Open Layers shares a clock only where it was measured
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_pause_keeps_the_delay_and_a_block_landing_at_the_start_does_not_move_it arm-gate  a loop on DT-Open Layers is heard at the delay it measured after a pause
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_block_the_sdk_gives_back_late_is_waited_for run-thread-failure  a DT-Open Layers input block that comes late is not lost from the record
+hertzforge-hal-dt9837   src/openlayers/tests.rs                no_input_buffer_is_shorter_than_the_sdk_gives_them_back run-thread-failure  the DT-Open Layers input never falls behind the module
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_emergency_stop_mutes_the_output_and_the_next_run_undoes_it abort-to-zero  a DT9837A emergency stop mutes the output at once, and the next run undoes it
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_stalled_writer_is_muted_not_played_out                  underrun  a stalled DT9837A writer is muted at once
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_card_that_stops_answering_is_disconnected_not_a_silent_writer dropped-controller  a DT9837A that stops answering is Disconnected within half a second
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_card_whose_counts_stand_still_is_disconnected_not_a_silent_writer dropped-controller  a DT9837A that stops answering is Disconnected within half a second
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_pause_after_a_stall_says_what_ended_the_output          underrun  a pause after a DT9837A output ended says what ended it
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_record_that_ends_at_zero_is_heard_out_with_nothing_more_written underrun  a DT9837A record that ends at 0 V is not a stall
+hertzforge-hal-dt9837   tests/emulated_backend.rs              the_delay_a_loop_is_told_is_the_delay_it_gets_and_a_pause_keeps_it arm-gate  a loop on the DT9837A is told the delay it has
+hertzforge-hal-dt9837   tests/emulated_backend.rs              the_delay_is_found_through_the_output_filter_at_every_rate arm-gate  a DT9837A delay is measured through the filter on its output
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_mute_left_behind_is_undone_at_the_next_open             arm-gate  a DT9837A left muted plays at the next run
 
 # ----------------------------------------------------------- stored models
 sds-control             tests/mimo_stored_model.rs             a_damaged_or_unintended_model_is_refused_and_nothing_is_held  checked-input  a stored model whose files or hash are not what was named is refused before a run
@@ -1192,8 +1222,12 @@ hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_held_under_a_
 hertzforge-model-finder  tests/run.rs  a_survey_after_the_climb_is_cut_at_its_first_level_when_it_is_far_over  envelope  a survey far over a limit is cut
 hertzforge-model-finder  tests/run.rs  an_excess_is_cut_inside_the_frame_length_it_comes_in  envelope  the frame watch cuts before the frame is over
 hertzforge-model-finder  tests/run.rs  the_drives_of_a_burst_fall_before_the_outputs_are_stopped  stop-ramp  the drives fall smoothly at the end of a burst and at a cut
+hertzforge-sine         tests/one_way_sweep.rs                 a_stop_during_a_return_ends_at_zero                       stop-ramp      a stop while a one-direction sweep returns ends at zero
 hertzforge-model-finder  src/inside.rs  a_line_far_over_brings_the_ramp_down_before_the_frame_is_over  envelope  a line far over brings the drives down inside the frame
 hertzforge-model-finder  tests/run.rs  a_stop_in_the_last_frame_length_leaves_no_reading_behind  envelope  a frame the drives came down in is no level, so the next burst is not worked out from it
+hertzforge-random       tests/sysid_review.rs                  a_limit_only_ever_lowers_the_level_and_the_other_lines_stay_on_target envelope       a Random response limit never raises the other lines
+hertzforge-sine         tests/identification_level.rs          a_response_that_stays_out_of_its_band_still_aborts        envelope       a Sine start that never settles still aborts
+sds-control             tests/shock_sim_run.rs                 a_monitor_on_another_row_holds_the_next_pulse             envelope       a shock monitor off the control row holds the next pulse
 hertzforge-model-finder  tests/run.rs  an_aborted_burst_keeps_its_highest_reading_and_a_reading_over_the_limit_its_hold  authority  a reading over the limit before an abort leaves its hold
 sds-control             src/model_finder/run_tests.rs  a_hold_that_could_not_be_written_is_tried_until_it_is  authority  a hold the register could not take is written as soon as it can be
 sds-control             src/model_finder/run_tests.rs  a_shutdown_writes_a_hold_that_waits_or_says_that_it_is_lost  authority  a shutdown tries a hold that waits once more
@@ -1334,6 +1368,7 @@ sds-control             tests/mimo_stored_model.rs           a_stop_ends_a_rise_
 sds-control             tests/random_stored_model.rs           a_hold_is_registered_before_the_ledger_is_written  arm-gate  a hold is in the register while the model's ledger cannot be written yet
 sds-control             tests/mixed_stored_model.rs           the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification  kinematic  a channel's abort limit ends a Mixed Mode check burst as fast as it ends the identification
 sds-control             tests/mimo_stored_model.rs           the_abort_limit_cuts_a_burst_as_fast_as_the_tests_own_identification  kinematic  a channel's abort limit ends a MIMO Random check burst as fast as it ends the identification
+hertzforge-explorer-host tests/explorer_read_surfaces.rs        explorer_a_displacement_limit_trips_at_the_displacement_it_names_at_5_hz kinematic      the Explorer displacement limit is true at 5 Hz
 sds-control             tests/twr_stored_model.rs           an_overload_cuts_a_burst_as_fast_as_the_tests_own_identification  drive-abort  an input overload ends a TWR check burst as fast as it ends the identification
 sds-control             tests/twr_stored_model.rs           a_burst_that_cannot_be_read_is_written_down_and_waits_for_a_person  arm-gate  a TWR check burst that cannot be read is written down and holds for a person
 sds-control             tests/stored_model_restart.rs           two_services_on_one_data_root_keep_and_meet_each_others_holds  arm-gate  two services on one data root keep each other's holds and each is held by the other's
@@ -1352,6 +1387,7 @@ sds-control             tests/series_service.rs              a_release_refused_d
 sds-control             tests/series_service.rs              a_series_another_live_service_has_loaded_is_not_taken_up  authority  two services never carry out one series
 sds-control             tests/series_service.rs              a_stop_reaches_the_run_whatever_holds_the_record  abort-to-zero  a stop of a series reaches its run without waiting for the record
 sds-control             tests/series_service.rs              a_register_in_use_loses_no_hold_and_keeps_no_stop_waiting  abort-to-zero  while another service has the register of holds a stop of a series still ends its held run at once, the hold is not lost, and a release that would answer it is refused with nothing done
+hertzforge-hal-dt9837   tests/multirate.rs                     an_emergency_stop_takes_the_output_to_zero_within_the_cards_own_bound abort-to-zero  an emergency stop through the rate layer keeps the card's bound
 sds-control             tests/series_service.rs              a_check_that_is_not_read_in_its_time_is_ended  arm-gate  a check of a series that is not read in its time has its run ended
 sds-control             tests/series_service.rs              a_recipe_nobody_can_judge_by_refuses_the_signature  arm-gate  a series whose tests nobody could judge cannot be signed
 sds-control             tests/series_service.rs              a_run_that_would_start_higher_than_allowed_never_leaves_its_hold  arm-gate  a run of a series that would start higher than its checks allow is ended before it drives a level
@@ -1360,6 +1396,7 @@ sds-control             tests/series_rules.rs                a_run_its_protectio
 sds-control             tests/series_rules.rs                a_channel_table_that_is_not_the_signed_one_voids_every_signature  arm-gate  no signature of a series stands on another channel table than was signed
 sds-control             tests/model_finder_safety.rs           a_sequence_with_a_model_finder_step_is_refused_before_anything_is_driven  arm-gate  a sequence that names Model Finder is refused as it is loaded and starts nothing
 sds-control             tests/series_service.rs              a_check_ended_in_its_burst_is_not_a_check_that_read_nothing  authority  a check whose burst was ended, by a person or by its time, stops the series and is not played again
+sds-control             tests/agent_seat_fixes.rs              an_agent_cannot_confirm_a_run_above_the_test_spec         authority      only a person confirms a run above its test spec
 sds-control  src/model_finder/ceiling_tests.rs  no_hardware_station_is_armed_without_a_ceiling_a_person_typed  arm-gate  behind the simulator gate, no hardware class arms Model Finder without a ceiling a person typed in this run
 sds-control  src/model_finder/ceiling_tests.rs  a_ceiling_typed_for_another_article_unit_or_setup_does_not_count  arm-gate  a typed ceiling holds for its own article, unit and setup
 sds-control  src/model_finder/ceiling_tests.rs  an_agent_of_any_level_neither_types_nor_lowers_the_ceiling  arm-gate  the typed ceiling is a person's
@@ -1373,6 +1410,9 @@ hertzforge-model-finder  src/engine.rs  lowering_the_typed_ceiling_takes_a_loude
 hertzforge-model-finder  src/engine.rs  a_survey_again_is_held_to_the_typed_ceiling  drive-ceiling  a survey taken again plays no higher than the typed ceiling
 hertzforge-model-finder  src/engine.rs  on_hardware_no_run_starts_without_a_typed_ceiling  arm-gate  the engine drives no hardware without a typed ceiling
 hertzforge-model-finder  src/typed.rs  a_typed_ceiling_is_only_ever_lowered  drive-ceiling  a typed ceiling never rises
+hertzforge-sine         tests/identification_level.rs          the_burst_itself_is_held_under_the_ceiling                drive-ceiling  the identification burst is held under the drive ceiling
+hertzforge-sine         tests/identification_level.rs          a_ceiling_too_low_for_the_level_is_said_and_never_passed  drive-ceiling  an identification level past the ceiling is said, never driven
+sds-control             tests/shock_sim_run.rs                 an_identification_the_ceiling_holds_under_its_level_stops_the_run drive-ceiling  a shock identification the ceiling holds low fires nothing
 hertzforge-model-finder  tests/run.rs  a_resolved_resonance_that_moves_with_level_is_still_told  arm-gate  a resonance wide enough for the frame that moves too far in one step still holds the climb
 hertzforge-model-finder  src/verdict.rs  a_resonance_too_narrow_for_the_frame_is_not_said_to_have_moved  arm-gate  the frame that can tell a movement holds the climb for it, and so does a larger one at any width
 hertzforge-model-finder  tests/run.rs  a_narrow_resonance_a_level_read_as_wide_does_not_hold_the_climb  arm-gate  the climb of an article that did not change ends without a hold, whatever width one level read
@@ -1389,3 +1429,4 @@ hertzforge-mimo-laws    tests/drive_levels.rs             a_value_that_is_not_a_
 hertzforge-mimo-laws    tests/congruence.rs               a_drive_no_sensor_answers_for_is_never_raised            law-guard      the Broyden law does not raise a drive whose controls read nothing
 sds-control             tests/saved_law_settings.rs              a_value_out_of_the_present_range_is_replaced_and_said  law-guard  a law setting from an earlier version that is out of range now is replaced by a careful one, and said
 sds-control             tests/saved_law_settings.rs              a_value_the_earlier_setting_did_not_take_is_refused_under_the_present_name  law-guard  a law setting the earlier version refused is still refused
+sds-control             tests/dt9837_station.rs                 a_calibration_does_not_drive_a_physical_card              arm-gate  a station calibration that cannot open a physical DT9837A drives nothing and records nothing

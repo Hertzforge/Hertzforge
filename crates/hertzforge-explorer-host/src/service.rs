@@ -404,9 +404,13 @@ pub struct ExplorerStatus {
     /// clock, so `frames_in / actual_fs_hz` is station time since start.
     pub frames_in: u64,
     /// The control channel's derived `(velocity in/s, displacement mil)`, each the
-    /// largest magnitude over the samples of the last pass that consumed any. A sine's
-    /// instantaneous value read once a pass is a phase sample, not a level.
+    /// largest magnitude over at least one whole cycle of the tone. A sine's instantaneous
+    /// value read once a pass is a phase sample, not a level, and so is the largest of a pass
+    /// shorter than half a cycle (at 5 Hz, 100 ms).
     pub derived_peak: (f64, f64),
+    /// The tone the control channel carries, `(Hz, amplitude)`: its latest survey reading,
+    /// `None` until one, while the drive is 0 V and from the start of a stop.
+    pub tone_level: Option<(f64, f64)>,
     /// How long the last analysis pass took, and the longest so far this run.
     pub pass_last: Duration,
     pub pass_worst: Duration,
@@ -608,6 +612,8 @@ pub struct ExplorerHostService {
     /// The generated frequency at the previous analysis pass. A zero-crossing window is
     /// only meaningful over a STEADY tone, so a change here discards the window.
     last_tone_hz: f64,
+    /// The step's manual retunes at the previous analysis pass.
+    jumps_seen: u64,
     /// The ring's drop count at the previous analysis pass. A change means acquisition
     /// went missing between that pass's blocks and this one's, so the measured window must
     /// not test the interval across the gap as if it were one sample interval.
@@ -637,6 +643,15 @@ pub struct ExplorerHostService {
     intent_seq: u64,
     stop_cause: Option<StopCause>,
     derived_peak: (f64, f64),
+    /// The control's largest derived velocity and displacement in each of the last passes,
+    /// with the pass's frames: enough passes to span a cycle of the tone.
+    derived_passes: VecDeque<(usize, f64, f64)>,
+    /// The tone each batch began with, by the count of frames generated before it; `None`
+    /// with no drive. Kept until the tone has reached the inputs.
+    tones_sent: VecDeque<(u64, Option<f64>)>,
+    /// The tone the last batch's inputs carried.
+    tone_arrived: Option<f64>,
+    tone_level: Option<(f64, f64)>,
     pass_last: Duration,
     pass_worst: Duration,
     last_batch_end: Option<Instant>,
@@ -739,6 +754,7 @@ impl ExplorerHostService {
             profile_scratch: Vec::new(),
             frames_analyzed: 0,
             last_tone_hz: f64::NAN,
+            jumps_seen: 0,
             ring_dropped_seen: 0,
             meter_skip: 0,
             held_measured_hz: None,
@@ -752,6 +768,10 @@ impl ExplorerHostService {
             intent_seq: 0,
             stop_cause: None,
             derived_peak: (0.0, 0.0),
+            derived_passes: VecDeque::new(),
+            tones_sent: VecDeque::new(),
+            tone_arrived: None,
+            tone_level: None,
             pass_last: Duration::ZERO,
             pass_worst: Duration::ZERO,
             last_batch_end: None,
@@ -989,7 +1009,9 @@ impl ExplorerHostService {
     /// The lead-in (`arm`) generates `2 x min_lookahead_frames`, writes half to the device
     /// and adopts half into the engine's queue; `OutputDelivery` then holds the queue at
     /// the contracted lookahead, and `NiBackend::start` tops the device side back up to
-    /// the same. So the steady-state value is `2 x min_lookahead_frames + group_delay`.
+    /// the same. So the steady-state value is `2 x min_lookahead_frames + group_delay`. A
+    /// station that states a smaller reserve ([`Backend::reserve_frames`]) has that in place
+    /// of the second lookahead.
     ///
     /// On the NI chassis the contract is `lookahead_blocks (2) x block_frames`, and
     /// `block_frames` is `hertzforge_hal::default_block_frames`, i.e. the power of two nearest
@@ -1125,11 +1147,14 @@ impl ExplorerHostService {
             .map(|c| c.min_lookahead_frames as usize)
             .unwrap_or(4)
             .max(1);
+        // What the service keeps behind it: another lookahead, unless the station holds more
+        // drive itself than a tone should be kept waiting for.
+        let behind = backend.reserve_frames().max(1);
         let out_ch = self.out_channels();
-        let mut leadin = Vec::with_capacity(2 * lookahead * out_ch);
+        let mut leadin = Vec::with_capacity((lookahead + behind) * out_ch);
         if let Some(step) = self.step.as_mut() {
             use hertzforge_engine::ProcessStep;
-            step.process(&[], 2 * lookahead, &mut leadin);
+            step.process(&[], lookahead + behind, &mut leadin);
         }
         let mut written = 0usize;
         while written < lookahead {
@@ -1268,6 +1293,9 @@ impl ExplorerHostService {
             self.cfg.display_nfft,
         ));
         self.derived = Some(DerivedTracer::new(fs, DERIVED_HP_HZ, SETTLE_HP_CONSTANTS));
+        self.derived_passes.clear();
+        self.tones_sent.clear();
+        self.tone_arrived = None;
         // Half the post-retune transient guard is expressed in acquisition blocks.
         self.profile = Some(
             ProfileTracer::new(
@@ -1675,8 +1703,52 @@ impl ExplorerHostService {
         }
     }
 
+    /// Tell everything that integrates the control's acceleration which tone the next batch's
+    /// inputs carry, so velocity and displacement are right near the integrators' corner
+    /// (a 5 Hz tone otherwise reads 0.707 and 0.5 of them). The drive is written ahead of the
+    /// clock, so that is the tone sent a pipeline ago, not the one sent now: corrected for the
+    /// new tone at once, a step from 100 Hz down to 5 Hz would read the 100 Hz still arriving
+    /// 1.41 times over. Where the batch holds a change, the lower tone is named: it reads the
+    /// motion high for that batch and never low.
+    fn name_arrived_tone(&mut self) {
+        let Some(h) = self.handles.as_ref() else {
+            return;
+        };
+        let generated = h.frames_generated.load(Ordering::Relaxed);
+        let sent = self
+            .step
+            .as_ref()
+            .and_then(|s| (s.drive_vpk() > 0.0).then(|| s.freq_hz()));
+        self.tones_sent.push_back((generated, sent));
+        let from = generated.saturating_sub(self.pipeline_frames() as u64);
+        let batch = self
+            .engine
+            .as_ref()
+            .map_or(0, |e| e.frames_per_tick() as u64 * TICKS_PER_BATCH);
+        while self.tones_sent.len() > 1 && self.tones_sent[1].0 <= from {
+            self.tones_sent.pop_front();
+        }
+        let tone = self
+            .tones_sent
+            .iter()
+            .take_while(|(at, _)| *at < from + batch.max(1))
+            .filter_map(|(_, hz)| *hz)
+            .reduce(f64::min);
+        self.tone_arrived = tone;
+        if let Some(e) = self.engine.as_mut() {
+            e.set_watchdog_tone(tone);
+        }
+        if let Some(m) = self.monitor.as_mut() {
+            m.set_tone(tone);
+        }
+        if let Some(d) = self.derived.as_mut() {
+            d.set_tone(tone);
+        }
+    }
+
     /// One bounded batch of `run_ticks`, under `catch_unwind`.
     fn run_one_batch(&mut self) -> Result<bool, ServiceError> {
+        self.name_arrived_tone();
         let station = self.station;
         let (Some(backend), Some(engine), Some(step)) = (
             self.backend.as_mut(),
@@ -1959,12 +2031,18 @@ impl ExplorerHostService {
         // to tell a SWEEP (which moves every pass by construction, and whose motion must
         // not re-arm the transient guard) from a RETUNE (an operator click, or the slew
         // walking toward a new target, which must).
-        let sweeping = self
-            .step
-            .as_ref()
-            .and_then(|s| s.sweep())
-            .map(|w| !w.halted)
-            .unwrap_or(false);
+        //
+        // A pass in which the tone was set by hand and then swept is a retune: what lies
+        // between the old frequency and the new was never played.
+        let jumps = self.step.as_ref().map(|s| s.jumps()).unwrap_or(0);
+        let jumped = std::mem::replace(&mut self.jumps_seen, jumps) != jumps;
+        let sweeping = !jumped
+            && self
+                .step
+                .as_ref()
+                .and_then(|s| s.sweep())
+                .map(|w| !w.halted)
+                .unwrap_or(false);
         // THE PIPELINE, read at the same instant as `inst_freq` and BEFORE the drain, so
         // the frames-generated and frames-in it is derived from belong to the same moment
         // as the tone the pass is about to attribute samples to.
@@ -2091,20 +2169,25 @@ impl ExplorerHostService {
         // NOT its response: the drive is written ahead of the clock by the output
         // lookahead contract, so a retune commanded this pass is still `pipeline_frames`
         // of input away from being what the acquisition is carrying. `observe_pipelined`
-        // queues the retune at its ARRIVAL and finalizes the outgoing tone's point on
-        // DEPARTURE, so a dwell is measured over its whole length however soon the next
-        // click comes. See `Self::pipeline_frames` for the arithmetic and
+        // queues the retune at its ARRIVAL, finalizes the outgoing tone's point on
+        // DEPARTURE and labels a swept point from the commanded frequency's history, so a
+        // dwell is measured over its whole length however soon the next click comes. See `Self::pipeline_frames` for the arithmetic and
         // `ProfileTracer::observe_pipelined` for the capture rule.
         if let Some(p) = self.profile.as_mut() {
             p.observe_pipelined(&profile_run, inst_freq, pipeline, sweeping);
             // THE SURVEY LINE: every point the capture recorded this pass, folded in at
-            // its commanded frequency. Drained, so the capture stays bounded and the
-            // survey is the one thing that remembers.
+            // the frequency its samples were measured at. Drained, so the capture stays
+            // bounded and the survey is the one thing that remembers.
             let points = p.take_points();
             // The stop ramp is not a visit: it would overwrite the last frequency's reading
             // with the ramp down to the noise floor (bench, 2026-12-12: a survey read
             // 0.014 g at 100 Hz after a stop from 3.7 g).
             let stopping = self.state != RunState::Running;
+            if stopping || !driving {
+                self.tone_level = None;
+            } else if let Some(q) = points.last() {
+                self.tone_level = Some((q.freq_hz, q.amplitude));
+            }
             if !points.is_empty() {
                 let mut changed = false;
                 if let Some(sv) = self.survey.as_mut().filter(|_| !stopping) {
@@ -2192,7 +2275,23 @@ impl ExplorerHostService {
             self.request_stop_for(StopCause::Limit);
         }
         if frames_total > 0 {
-            self.derived_peak = (peak_vel, peak_disp);
+            self.derived_passes
+                .push_back((frames_total, peak_vel, peak_disp));
+            let cycle = self
+                .tone_arrived
+                .map_or(0, |hz| (self.fs_hz / hz).ceil() as usize);
+            let mut held: usize = self.derived_passes.iter().map(|p| p.0).sum();
+            while let Some(&(n, ..)) = self.derived_passes.front() {
+                if self.derived_passes.len() == 1 || held - n < cycle {
+                    break;
+                }
+                held -= n;
+                self.derived_passes.pop_front();
+            }
+            self.derived_peak = self
+                .derived_passes
+                .iter()
+                .fold((0.0, 0.0), |m, p| (p.1.max(m.0), p.2.max(m.1)));
         }
 
         let per_channel_rms: Vec<f64> = if frames_total > 0 {
@@ -2266,6 +2365,7 @@ impl ExplorerHostService {
             observed_trip: self.observed_trip,
             frames_in: health.map(|h| h.frames_in).unwrap_or(0),
             derived_peak: self.derived_peak,
+            tone_level: self.tone_level,
             pass_last: self.pass_last,
             pass_worst: self.pass_worst,
             batch_gap_worst: self.batch_gap_worst,

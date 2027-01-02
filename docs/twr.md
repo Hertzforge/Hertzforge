@@ -313,8 +313,8 @@ the law and the run's log. It then holds, written as the run goes:
 
 With the time histories left out, the folder keeps everything but the shots.
 The **Records** on the Plays page come from the control service's memory, for
-the most recent eight plays; a finished run opens in Analysis from
-the run card with **Open in Analysis**.
+the most recent eight plays; a finished run is added to the
+open project, and **Open in Analysis** on the run card shows it there.
 
 ## The Run
 
@@ -351,7 +351,9 @@ The pages, each drawn from the control service's views:
 - **Replication:** the last play's response over the target at its level, across the record.
 - **Error:** the response less the target.
 - **Spectra:** the target at the level, the last response and the drive it played, in the correction
-  band.
+  band. **Control Error**, in **+ Plot**, draws the same response over the target in dB, on the bins
+  the correction trusts: flat at 0 is the target. It has no bounds, as a play is judged over the
+  record and not by frequency.
 - **Identification:** the identified gain and phase, the coherence against its floors, and the bins
   the correction trusts.
 - **Convergence:** each play's rms error against the gate.

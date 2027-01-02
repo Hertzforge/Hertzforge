@@ -484,6 +484,22 @@ function fieldNamed(cell: string | undefined): Finding['field'] {
 	}
 }
 
+/** A line the sheet lists under Assumptions and Known Differences. */
+export interface SheetLine {
+	says: string;
+	known: boolean;
+	/** Who added it: '' for one a finding says. */
+	addedBy: string;
+	at: string;
+	/** How many records a finding's line is of; '' where it is of none. */
+	records: string;
+	/** What it is taken back by; '' for one that cannot be taken off this list. */
+	number: string;
+}
+/** What the sheet will list, from `project.sheet_assumptions`; a column with nothing in it is not sent. */
+export const readSheetLines = (views: View[]): SheetLine[] =>
+	rowsWith(views, 'What It Says', 'Kind', 'Said by').map((r) => ({ says: r['What It Says'], known: r.Kind === 'Known difference', addedBy: r.At ? r['Said by'] : '', at: r.At ?? '', records: r.Records ?? '', number: r.Number ?? '' }));
+
 /** The findings of a step that a later one replaced: history, open no more. */
 export const readSuperseded = (views: View[]): Superseded[] =>
 	rowsWith(views, 'Stage', 'Finding', 'Superseded by step').map((r) => ({ stage: r.Stage, said: r.Shown || r.Finding, steps: (r.Steps ?? '').split(', ').filter(Boolean), by: r['Superseded by step'] }));
@@ -563,22 +579,24 @@ export function recorded(p: ParamDescriptor, text: string): ParamValue | undefin
 /** The headings a long list is read under, each with the ids it takes. */
 const GROUPS: [string, RegExp][] = [
 	['Change the derivation', /^project\.(bring_up_to_date|remove_derivation_step|undo_last_step)$/],
-	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
+	['Accept and issue', /^project\.(accept_derivation_finding|withdraw_acceptance|sheet_assumptions|add_assumption|take_back_assumption|confirm_brought_in|answer_changed_source|issue_derivation|plan_specifications|open_findings)$/],
 	['Send to a test', /^project\.(issue_to_\w+|write_reference_folder)$/],
 	['Tailor to a model of the structure', /^project\.(tailor_\w+|\w+_article_model|set_model_ledger|new_tailoring_policy)$/],
 	['Test series', /^project\.(\w*series\w*|pretest_exposure)$/],
 	['Check', /^project\.(check_feasibility|compare_revisions|replay_derivation|\w+_prediction|preview_lab_test|choose_gauges_and_controls|synthesize_shock_pulse|replication_reference)$/],
 	['Swept sine', /^project\.((limit|shape|margin|notch|sweep)_sines?|track_sweep|suggest_test_track)$/],
 	['Time on test', /^project\.(set_test_duration|set_number_of_shocks|damage_test|compress_test|fatigue)$/],
-	['Margin', /^project\.(add_margin|scale_specification|damage_test_margin)$/],
+	['Margin', /^project\.(add_margin|add_expansion_allowance|scale_specification|damage_test_margin)$/],
 	['Tolerance', /^project\.set_tolerance$/]
 ];
+/** What derives a component's specification from records of the system it is on: under its own heading however short the list. */
+const OF_COMPONENT = /^project\.(declare_component|state_stood|declare_region|\w+_component_map|compare_component_\w+|derive_for_component|map_to_component|map_tones|take_axis|correct_mass_loading|response_limits|derive_single_axis)$/;
 
 /** The operations of a stage as its list shows them: the one it opens on first, then the rest, under headings where there are many. */
 export function grouped(operations: OperationDescriptor[], opensOn: string): { heading: string; operations: OperationDescriptor[] }[] {
 	const usual = operations.filter((op) => op.id === opensOn);
 	const rest = operations.filter((op) => op.id !== opensOn);
-	const under = (op: OperationDescriptor) => (rest.length > 8 && GROUPS.find(([, ids]) => ids.test(op.id))?.[0]) || 'Also here';
-	const headings = ['Swept sine', 'Time on test', 'Margin', 'Tolerance', 'Check', 'Accept and issue', 'Change the derivation', 'Send to a test', 'Tailor to a model of the structure', 'Test series', 'Also here'];
+	const under = (op: OperationDescriptor) => (OF_COMPONENT.test(op.id) ? 'A component of the system' : (rest.length > 8 && GROUPS.find(([, ids]) => ids.test(op.id))?.[0]) || 'Also here');
+	const headings = ['A component of the system', 'Swept sine', 'Time on test', 'Margin', 'Tolerance', 'Check', 'Accept and issue', 'Change the derivation', 'Send to a test', 'Tailor to a model of the structure', 'Test series', 'Also here'];
 	return [{ heading: 'Usual here', operations: usual }, ...headings.map((heading) => ({ heading, operations: rest.filter((op) => under(op) === heading) }))].filter((group) => group.operations.length);
 }

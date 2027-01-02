@@ -5,6 +5,7 @@
 	 * informational (the run is judged on the pulse, not on its SRS).
 	 */
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { STANDARDS } from './shockSetup';
 	import type { ShockStore } from './shockStore.svelte';
 
@@ -66,7 +67,7 @@
 	<section class="aq-panel" aria-labelledby="ss-acq">
 		<div class="aq-head"><h2 id="ss-acq">Measurement</h2><span class="aq-sub">The station may run at a nearby rate; the run reports the one it uses.</span></div>
 		<div class="aq-fields">
-			<NumberField id="ss-fs" label="Sample rate" unit="Hz" step={1024} min={1024} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="shock-fs" help="The rate asked of the station for identification and every pulse." />
+			<SampleRateField id="ss-fs" label="Sample rate" unit="Hz" step={1024} min={1024} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="shock-fs" help="The rate asked of the station for identification and every pulse." />
 		</div>
 		<div class="aq-group">
 			<h3>Shock Response Spectrum</h3>
@@ -117,7 +118,7 @@
 		margin-top: var(--sp-3);
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

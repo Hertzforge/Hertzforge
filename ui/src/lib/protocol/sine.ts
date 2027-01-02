@@ -13,6 +13,7 @@ import type {
 	DataSource,
 	FeasibilityInputs,
 	FeasibilityVerdict,
+	IdentificationReview,
 	ItemReason,
 	LadderMode,
 	LogEntry,
@@ -70,6 +71,37 @@ export interface SineProfile {
 	abort_db?: BandDb;
 }
 
+/** The whole test spec run higher or lower: a multiplier on its peak g (2 is +6 dB), or dB. */
+export interface SineSpecScale {
+	by: 'peak_g' | 'db';
+	value: number;
+}
+
+/** The control profile as sent, with the scale it runs at. */
+export interface SineTestProfile extends SineProfile {
+	scale?: SineSpecScale | null;
+}
+
+/** A scale as applied: the spec's peak and each row's value before and after. */
+export interface SineAppliedScale extends SineSpecScale {
+	db: number;
+	spec_peak_g: number;
+	peak_g: number;
+	rows: { freq_hz: number; quantity: SineQuantity; spec_value: number; value: number }[];
+	message: string;
+}
+
+/** How far a run goes over its test spec, by a level above 0 dB or by the spec's scale. */
+export interface SineAboveSpec {
+	/** The run's highest level, dB from the spec as sent. */
+	db: number;
+	spec_peak_g: number;
+	peak_g: number;
+	message: string;
+	/** Where a minus sign may be missing. */
+	question?: string;
+}
+
 export type SineRate = { law: 'log'; oct_per_min: number } | { law: 'linear'; hz_per_s: number };
 
 export type SineDirection = 'up' | 'down';
@@ -83,16 +115,30 @@ export interface SineSweepTest {
 	rate: SineRate;
 	/** Default the band's low edge. */
 	start_hz?: number;
-	/** The first leg; default `up`. */
+	/** The first leg; default `up`. A one-direction path sets it. */
 	direction?: SineDirection;
-	/** When the run ends, counted over the whole run: one-way sweeps, test seconds, or both. */
-	end: { sweeps?: number | null; duration_s?: number | null };
+	/** Default `up_down`. */
+	path?: SinePath;
+	/**
+	 * Absent, the level schedule ends the run. An end of its own, as setups had before, is counted
+	 * over the whole run: one-way sweeps, test seconds, or both.
+	 */
+	end?: SineSweepEnd | null;
+}
+
+/** Up and down in turn, or every sweep the same way with the drive at zero while the tone goes back. */
+export type SinePath = 'up_down' | 'every_up' | 'every_down';
+
+export interface SineSweepEnd {
+	sweeps?: number | null;
+	duration_s?: number | null;
 }
 
 export interface SineDwellTest {
 	kind: 'dwell';
 	freq_hz: number;
-	end: SineDwellFor;
+	/** Absent, the level schedule ends the run. */
+	end?: SineDwellFor;
 }
 
 export interface SineStepTest {
@@ -139,6 +185,8 @@ export interface SineSchedule {
 	levels_db?: number[];
 	/** A level of the schedule; default the first. */
 	start_db?: number;
+	/** How long each level lasts, one for each of `levels_db`; in place of the two below. */
+	holds?: SineRungFor[] | null;
 	per_level?: SineRungFor;
 	full_level?: SineRungFor;
 }
@@ -218,7 +266,7 @@ export type SineFeasibility = Omit<FeasibilityInputs, 'crest_factor'>;
 
 export interface SineConfig {
 	title?: string;
-	profile: SineProfile;
+	profile: SineTestProfile;
 	test: SineTest;
 	acquisition?: SineAcquisition;
 	schedule?: SineSchedule;
@@ -252,9 +300,9 @@ export type SineItemReason =
 	| 'profile_not_covering'
 	| 'start_not_a_level'
 	| 'end_before_full_level'
+	| 'holds_not_one_per_level'
 	| 'tick_out_of_range'
 	| 'abort_below_ceiling'
-	| 'identification_over_ceiling'
 	| 'abort_at_ceiling'
 	| 'under_identification'
 	| 'limit_on_control_channel'
@@ -289,12 +337,14 @@ export interface SineProfileFacts {
 	peak_disp_pp_in: number;
 }
 
-/** The sweep against the tracking filter. */
+/** The sweep against the tracking filter: `set` where the filter sets itself wider to follow it. */
 export interface SineTrackingVerdict {
-	verdict: 'ok' | 'advisory' | 'refused';
+	verdict: 'ok' | 'set' | 'advisory' | 'refused';
 	ratio: number;
 	at_hz: number | null;
 	message: string | null;
+	/** What the filter sets itself to, where the sweep outruns the setup's. */
+	set_to?: SineTracking;
 }
 
 export interface SineLawFacts {
@@ -308,11 +358,19 @@ export interface SineLawFacts {
 
 export interface SineDerived {
 	band_hz: [number, number];
+	/** There when the test spec is scaled, and when the run goes above it. */
+	scale?: SineAppliedScale;
+	above_spec?: SineAboveSpec;
 	grid: SineGrid;
 	profile: SineProfileFacts;
+	/** The one-way sweeps the run makes; null in manual and where sweeps are not what is counted. */
+	total_sweeps: number | null;
 	/** Test time of the schedule (holds excluded); null in manual. */
 	test_s: number | null;
+	/** The identification burst's length; the steps that find its level come before it. */
 	identification_s: number;
+	/** The control response the identification is played at, g rms in the band. */
+	identification_g_rms: number | null;
 	call_budget_s: number;
 	/** The controlled stop's ramp: the service's own, read only. */
 	stop_ramp_db_per_s: number;
@@ -357,7 +415,7 @@ export interface SineProfileImportResult {
 }
 
 export interface SineProfileValidateParams {
-	profile: SineProfile;
+	profile: SineTestProfile;
 	band_hz?: [number, number] | null;
 	feasibility?: SineFeasibility | null;
 }
@@ -384,6 +442,8 @@ export interface SineProfileValidateResult {
 export interface SineArmParams {
 	/** The operator's acknowledgement to arm past a feasibility exceedance; logged verbatim. */
 	override_ack?: string;
+	/** A person's word that the run is to go above its test spec; asked once a run. */
+	above_spec_confirmed?: boolean;
 }
 
 export type SineLevelParams = { delta_db: number } | { to_db: number };
@@ -539,12 +599,18 @@ export interface SineState {
 	test: SineTestKind | null;
 	mode: LadderMode | null;
 	levels_db: number[] | null;
+	/** The scale on the test spec, dB; absent where it is run as sent. */
+	spec_scale_db?: number;
+	/** The tracking filter, where it set itself wider than the setup's to follow the sweep. */
+	tracking_set?: SineTracking;
 	level_db: number | null;
 	rung: number | null;
 	frequency_hz: number | null;
 	direction: SineDirection | null;
 	sweeps: { done: number; of: number | null } | null;
 	held: boolean;
+	/** Present while a one-direction sweep goes back to its start, nothing driven. */
+	returning?: true;
 	/** Station time (holds excluded). */
 	elapsed_s: number | null;
 	at_level_s: number | null;
@@ -557,6 +623,8 @@ export interface SineState {
 	end: SineEnd | null;
 	/** The run's record, from arm on (Random's). */
 	record?: RunRecordRef;
+	/** What the identification predicts of the test, once it is done (Random's). */
+	review?: IdentificationReview;
 }
 
 export interface SineLogResult {
@@ -573,11 +641,13 @@ export interface SineLogEvent {
 
 export type SineLiveQuantity =
 	| 'control'
+	| 'control_error'
 	| 'drive'
 	| 'response'
 	| 'phase'
 	| 'thd'
 	| 'time'
+	| 'spectrogram'
 	| 'identification'
 	| 'law'
 	| 'readings';
@@ -589,6 +659,8 @@ export interface SineSubscribePlot {
 	channels?: ChannelSelector;
 	/** `time` only. */
 	points?: number;
+	/** `time` and `spectrogram` only: the newest seconds shown. */
+	window_s?: number;
 }
 
 export type SineSubscribeParams = { rate_hz?: number; plots: SineSubscribePlot[] } | { default: true };

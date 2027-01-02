@@ -64,7 +64,7 @@ given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
 `seed`; for a structure given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
 `serial`, and on a LAN-XI station `firmware`, `clock`, for several LAN-XI modules `sync` (the `mode`, the `master`'s address, the `domain` and the `switch` they were told to keep time by), and on a hardware station `calibration`: its status, the record it ran under and
-the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A or LAN-XI module,
+the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical LAN-XI module,
 `experimental: true` and `acknowledged_experimental`, the operator's acknowledgment when the station
 was selected), `grid` (the rate asked for and the rate the station
 programmed, the FFT length, averages, line spacing and lines), `build`
@@ -299,7 +299,7 @@ A pulse module's stream is a run of shots, and its `stream.json` lists them in
 the file) and `frames` (what the file holds of it), `first_station_frame`,
 `pre_frames` (the frames of the shot before its firing), `station_frame` (the
 station frame it fired at, the first plus `pre_frames`), its `level_db`, and
-`what` it was (`identification` or `pulse`) with its `pulse` (from 0) and
+`what` it was (`identification_level`, `identification` or `pulse`) with its `pulse` (from 0) and
 `origin`. The marks travel in order with the samples, so a shot's place is the
 file's own, a gap included.
 
@@ -479,14 +479,37 @@ gives it as the run's "Against its tolerances" line.
 ## Opening, Showing and Deleting a Run
 
 - **Opening.** A run folder opens through its `run.json`: opened with the
-  desktop app from the file manager, or dropped on the window, it opens as Open
-  in Analysis does, converted first when it has no project file or the run
-  changed since.
+  desktop app from the file manager, or dropped on the window, it is added to
+  the open project and shown in Analysis.
+- **Adding to a project.** `project.add_run` puts the run in a test of the project that is
+  open. Its record, its table, its specifications and its results are read from the folder, and
+  its time histories come in when they take 256 MiB or less converted, or when a file beside
+  the run is just as this run was converted; longer ones are left in the folder, with nothing written, and the
+  run lists them until they are asked for. The folder stays where it is and is not changed but
+  for its project file. A run that did not end cleanly is added too, and says so.
+- **The project file.** A run is converted to `<run name>.hforge` in its folder. That file is
+  never written over: a person may have saved it since, and other projects may hold its
+  histories by reference. When the run has written more since, or a run is added to a project
+  and that file is not just as it was converted, what the run holds now is converted
+  to `<run name> (2).hforge` beside it, and so on, and the reader says so. Only the files the
+  run itself writes are looked at, its log apart. A conversion that would leave less than 256 MiB free on the disk is refused before it
+  writes, and one that fails leaves no file. What is added is what the run recorded: a file a person saved is not read for it. Open or
+  import that file to use what was saved in it. Opening or importing the
+  run folder gives the file a person saved last there, when it is of the run as it ended and no older
+  than what the run wrote, and else the newest conversion. A note names any other file that may
+  hold saved work, each time. Of a run that did not end cleanly, a note also says when a conversion
+  beside the saved file may have more of it.
+- **Files kept beside each other.** Nothing removes an older conversion: each takes as much
+  of the disk as the run's time histories do, until the run is deleted or a person deletes the
+  file. Before deleting one, be sure that no project holds its histories by reference: that
+  project would no longer find them. A file an earlier Hertzforge converted does not say that it
+  is as it was converted, so it counts as one a person may have saved.
 - **Showing.** Wherever the shell names a run (the Run card's recording line, a
   finished run's end line, a run record picked in the project), Show Folder
   opens the folder in the file manager (the desktop app) beside Copy Folder Path.
-- **Deleting.** Delete Run removes the run folder and its project file
-  together, after a confirmation that names both paths. The analysis service
+- **Deleting.** Delete Run removes the run folder and every project file the run was
+  converted to together. What it would remove (`runs.delete` with `dry_run`) lists each file and
+  whether it may hold saved work, for the confirmation to name. The analysis service
   deletes it (`runs.delete`, `hertzforge.io.data_folder`), the one place a run
   is deleted, and refuses, deleting nothing, a folder outside the data folder
   or the data folder itself, one reached through a link, one that is not a run
@@ -517,7 +540,7 @@ against the golden run folder (`schema/golden/runs/classical_shock/`) by
 
 | File | What |
 |---|---|
-| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for the identification and one for each pulse (`kind` `inputs`) |
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each short play that looked for the identification's level (`what` `identification_level`), one for the identification and one for each pulse (`kind` `inputs`) |
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/pulse_reference` | The nominal pulse at full level and its time-domain tolerance band, time from the main pulse's start (`kind` `pulse_reference`, kept as arrays) |
 | `results/srs_reference` | The nominal pulse's SRS at full level and its informational band (`kind` `srs_reference`) |
@@ -563,7 +586,7 @@ these files, each checked against the golden run folder
 
 | File | What |
 |---|---|
-| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for the identification and one for each pulse (`kind` `inputs`) |
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each short play that looked for the identification's level (`what` `identification_level`), one for the identification and one for each pulse (`kind` `inputs`) |
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/srs_reference` | The target SRS at full level on the run's bands, with the envelope's alarm band and abort band (`kind` `srs_reference`) |
 | `results/synthesis` | The pulse the configuration was synthesized to, at full level and the configured rate, with its velocity, displacement and SRS on the bands (`kind` `srs_synthesis`, kept as arrays) |
@@ -925,7 +948,10 @@ the loop ran at, the loop and the station frame. The control estimate averages
 the loops it has seen, as many as the run's control degrees of freedom need (at the
 default 120 and 4 averages a loop, about 15), carried to each loop's drive: it is the
 smoother of the two, and the loop's own `loop_composite` and channel spectra are
-what the control reached on that loop. On the analysis side each record
+what the control reached on that loop. Read those, not `composite`, for a record kept
+while the level moves: the estimate is stated at the level the ramp had reached by the end
+of the loop, the spectra are what was measured on the way there, and in a controlled
+stop's last loop (`end`) the two have been 11.8 dB apart. On the analysis side each record
 is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
 report compares the full-level record with the specification: the figure draws it,
 its caption names it and the bars judge it. A run with no full-level record (one
@@ -1451,8 +1477,10 @@ run chosen and no group the Basis, a report is of the most recent run its
 template reports, and lists the others. A project converted before
 recordings were framed over their time at full level says so in its Random,
 Mixed Mode or MIMO Random report. `hertzforge convert-run FOLDER`, from a
-terminal, converts the run again and replaces the project file made from it,
-including any edits made in it: save a copy first if the project was edited.
+terminal, converts the run again to a new file beside those that are there. With `-o` it
+writes the file named, and replaces one that is just as it was converted. It refuses a file that a person
+may have saved, or that is anything else: give `-o` another name, or leave `-o` out,
+or move that file away first.
 
 The run's log is not written into a run log (`.hflog`): each entry is
 offered to the log keeper as a proposed entry, and only an accepted one is

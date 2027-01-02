@@ -256,7 +256,7 @@
 		color: var(--text-1);
 	}
 
-	@media (max-width: 1380px) {
+	@container workspace (max-width: 1296px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

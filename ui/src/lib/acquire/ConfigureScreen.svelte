@@ -2,18 +2,20 @@
 	/**
 	 * Configure: the station every test type runs on, set once for all of them. The simulator,
 	 * NI-DAQmx devices, a DT9837A or a LAN-XI module (the station picker), the models the simulator plays for the multiple-drive
-	 * test types, what the simulator gives a Recorder run, and where runs are kept. The test types
+	 * test types, what the simulator gives a Recorder run, the levels a new
+	 * setup starts with, and where runs are kept. The test types
 	 * show only their channel tables; they take the station from here.
 	 *
 	 * The choice is a draft until Use This Station, which sends the station and, on the simulator,
 	 * its models in one `station.select`. The service refuses a change while a run is live, and the
 	 * view says so; it can still be read then. Leaving with a draft not in use asks first. A
-	 * physical DT9837A or LAN-XI module is an experimental station: the first time one is used in this window the
+	 * physical LAN-XI module is an experimental station: the first time one is used in this window the
 	 * view asks the operator to confirm it, and the selection carries the acknowledgment.
 	 */
 	import { counted } from '$lib/viz/format';
 	import type { AppState } from '$lib/app/state.svelte';
 	import type { SimModel, SimModels } from '$lib/protocol/types';
+	import DefaultLevelsSetting from './DefaultLevelsSetting.svelte';
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import AgentAccess from '$lib/agent/AgentAccess.svelte';
@@ -69,8 +71,7 @@
 		if (sel.kind === 'sim') return `Simulator, ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')} on one shared clock.`;
 		const names = sel.devices.join(', ');
 		if (sel.kind === 'dt9837') {
-			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
-			return `DT9837A (${what}): ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}.`;
+			return `DT9837A${sel.class === 'dt9837_real' ? '' : ' (emulator)'}: ${names}. ${counted(sel.inputs, 'input')} and ${counted(sel.outputs, 'output')}.`;
 		}
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
@@ -118,7 +119,7 @@
 
 	{#if acq.experimentalAsk}
 		<div class="leave" role="alertdialog" aria-labelledby="experimental-words" data-testid="experimental-confirm">
-			<span id="experimental-words">{draft.kind === 'lanxi' ? 'This station is experimental: it has been tried on its emulator only, never on a module. It reads inputs, and a run that drives is refused.' : 'This station is experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.'}</span>
+			<span id="experimental-words">This station is experimental: it has been tried on its emulator only, never on a module. It reads inputs, and a run that drives is refused.</span>
 			<button class="btn ghost sm" data-testid="experimental-cancel" onclick={() => acq.cancelExperimental()}>Cancel</button>
 			<button class="btn primary sm" data-testid="experimental-confirm-use" disabled={acq.busy !== null} onclick={confirmExperimental}>Use the Experimental Station</button>
 		</div>
@@ -182,6 +183,10 @@
 		<section class="aq-panel use" aria-label="Station calibration" data-testid="station-calibration">
 			<p class="current"><span class="eyebrow">Calibration</span> Calibrate or verify the station's outputs and inputs against a reference meter.</p>
 			<div class="aq-actions"><button class="btn sm" data-testid="configure-calibrate" disabled={acq.stationDirty} onclick={() => tests.toCalibrate()}>Calibrate the Station</button></div>
+		</section>
+
+		<section class="aq-panel" aria-labelledby="default-levels-title" data-testid="default-levels-panel">
+			<DefaultLevelsSetting onkeep={(levels) => acq.setDefaultLevels(levels)} />
 		</section>
 
 		<section class="aq-panel" aria-label="Where runs are kept">

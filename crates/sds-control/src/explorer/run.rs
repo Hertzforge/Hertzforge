@@ -13,9 +13,12 @@
 //! for one batch and one analysis pass, so the server runs them on the blocking pool
 //! with a bounded wait.
 
-use super::config::{round, Derived, WireExplorer};
+use super::config::{round, Derived, StationFigures, WireExplorer};
 use super::records::{self, StartFacts};
-use super::view::{ControlMotion, End, ExplorerView, Health, RecordRef, Stall, State, Sweep, Trip};
+use super::view::{
+    ControlMotion, End, ExplorerView, Health, RecordRef, Stall, State, Sweep, Tone, Trip,
+};
+use crate::history::{History, Level};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::pulse::rails::{now_unix, Shared};
 use crate::random::record as rrec;
@@ -24,6 +27,7 @@ use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::UNNAMED_SENDER;
 use crate::sine::profile::sig;
 use crate::station::{self, NiScanner, StationPlan};
+use crate::time_keep::{TimeKeep, Window};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_explorer_host::analysis::SpectrumFrame;
 use hertzforge_explorer_host::host::{HostNote, HostSink, HostSnapshot, HostView, Pacing, RunHost};
@@ -32,7 +36,6 @@ use hertzforge_explorer_host::{
     SweepDirection,
 };
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -40,8 +43,6 @@ use std::time::{Duration, Instant};
 
 /// How often the run's thread composes and publishes the view.
 pub const PUBLISH_PERIOD: Duration = Duration::from_millis(50);
-/// Control samples kept for the time plots.
-pub const TIME_KEEP: usize = 8192;
 /// How long a start waits for the station to open and the tone to run.
 pub const START_WAIT: Duration = Duration::from_secs(120);
 
@@ -75,9 +76,9 @@ struct Data {
     survey_revision: u64,
     survey: Vec<(f64, f32)>,
     spectra: Vec<(u32, f64, Vec<f64>)>,
-    time: VecDeque<f32>,
-    /// The input frame after the last control sample kept.
-    time_end: u64,
+    time: TimeKeep,
+    /// Every input's recent spectra.
+    history: Option<Arc<History>>,
     intents: Vec<IntentRecord>,
     /// The steers, sweeps and holds asked of the host whose intents are not logged
     /// yet, oldest first.
@@ -120,14 +121,13 @@ impl RunData {
         lock(&self.data).spectra.clone()
     }
 
-    /// The control row's kept samples: `(first input frame, samples)`.
-    pub fn time(&self) -> (u64, Vec<f64>) {
-        let d = lock(&self.data);
-        let n = d.time.len() as u64;
-        (
-            d.time_end.saturating_sub(n),
-            d.time.iter().map(|v| f64::from(*v)).collect(),
-        )
+    /// The control row's last `frames` samples, or as many as are kept.
+    pub fn time(&self, frames: u64) -> Window {
+        lock(&self.data).time.last(frames)
+    }
+
+    pub fn history(&self) -> Option<Arc<History>> {
+        lock(&self.data).history.clone()
     }
 
     fn take_intents(&self) -> Vec<IntentRecord> {
@@ -204,10 +204,20 @@ impl RunData {
 struct ViewSink {
     data: Arc<RunData>,
     control_slot: usize,
+    /// The enabled inputs, in the acquired frame's order.
+    inputs: Vec<u32>,
 }
 
 impl HostSink for ViewSink {
-    fn armed(&mut self, _fs_hz: f64, _display_nfft: usize) {}
+    fn armed(&mut self, fs_hz: f64, _display_nfft: usize) {
+        let mut d = lock(&self.data.data);
+        d.time.arm(fs_hz);
+        d.history = Some(History::new(
+            fs_hz,
+            std::mem::take(&mut self.inputs),
+            Level::Amplitude,
+        ));
+    }
 
     fn block(&mut self, _samples: &[f32], _stride: usize) {}
 
@@ -215,15 +225,12 @@ impl HostSink for ViewSink {
         let stride = stride.max(1);
         let frames = samples.len() / stride;
         let mut d = lock(&self.data.data);
-        if d.time_end != first_frame {
-            d.time.clear();
+        if let Some(h) = &d.history {
+            h.push(first_frame, samples, stride);
         }
         let slot = self.control_slot.min(stride - 1);
         d.time
-            .extend((0..frames).map(|f| samples[f * stride + slot]));
-        let excess = d.time.len().saturating_sub(TIME_KEEP);
-        d.time.drain(..excess);
-        d.time_end = first_frame + frames as u64;
+            .push(first_frame, (0..frames).map(|f| samples[f * stride + slot]));
     }
 
     fn dropped(&mut self, _frames: u64) {}
@@ -377,7 +384,7 @@ impl ExplorerRun {
             let hardware = station.station.is_hardware();
             let guard = if hardware {
                 Some(
-                    hertzforge_station::lock::acquire(
+                    crate::station::acquire_hardware(
                         &ctx.data_root,
                         &ctx.bind,
                         &station.provenance.station_label,
@@ -411,6 +418,12 @@ impl ExplorerRun {
             };
             let cfg = self.wire.build();
             let fs = cfg.fs_hz;
+            // A DT9837A's queue goes by the rate, and it has not been given the run's yet.
+            let lookahead = match &ctx.station {
+                StationPlan::Dt9837 { .. } => StationFigures::Dt9837
+                    .lookahead_frames(fs, hertzforge_hal::default_block_frames(fs)),
+                _ => lookahead,
+            };
             // The streams are taken where the station's blocks pass: the inputs as read
             // and the drive as the device accepted it. Their buffers are made here,
             // before anything runs, and the taps never wait.
@@ -476,6 +489,13 @@ impl ExplorerRun {
         let sink = ViewSink {
             data: self.data.clone(),
             control_slot,
+            inputs: ctx
+                .table
+                .channels
+                .iter()
+                .filter(|c| c.enabled && c.role != ChannelRole::Drive)
+                .map(|c| c.index)
+                .collect(),
         };
         if let Err(e) = self.host.start(sink) {
             let e = refuse("arm_refused", format!("The run could not start: {e:?}"));
@@ -925,6 +945,10 @@ impl ExplorerRun {
                 velocity_ips: in_g.then(|| sig(st.derived_peak.0, 4)),
                 displacement_mil: in_g.then(|| sig(st.derived_peak.1, 4)),
                 settling: st.derived_settling,
+                tone: st.tone_level.map(|(hz, level)| Tone {
+                    hz: round(hz, 3),
+                    level,
+                }),
             };
         }
         v.peak = st

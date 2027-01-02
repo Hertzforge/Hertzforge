@@ -89,7 +89,8 @@ def test_numbers_typed_with_commas_are_no_name():
 
 def sources(*entries):
     return told._sources({'inputs': [
-        {'class': None, 'label': '', 'inherited': False, 'predicted': False, 'role': None, **each}
+        {'class': None, 'label': '', 'inherited': False, 'predicted': False, 'role': None,
+         'mapped': False, **each}
         for each in entries]})
 
 

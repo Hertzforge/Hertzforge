@@ -183,7 +183,7 @@
 			{:else}
 				<label class="fld">
 					<span class="lbl">One point per line: Hz, mV/g, and phase in degrees if the certificate gives it</span>
-					<textarea class="field table-text" rows="5" data-testid="sensor-ref_table" bind:value={sc.draft.ref_table} placeholder={'100, 10.13\n159.2, 10.12, -0.4'}></textarea>
+					<textarea class="field table-text" rows="8" data-testid="sensor-ref_table" bind:value={sc.draft.ref_table} placeholder={'100, 10.13\n159.2, 10.12, -0.4'}></textarea>
 				</label>
 				<p class="aq-small aq-muted">Read between its points on a logarithmic frequency axis; a frequency outside the table is refused, never extrapolated.</p>
 			{/if}
@@ -540,7 +540,7 @@
 		justify-content: flex-end;
 	}
 
-	@media (max-width: 760px) {
+	@container workspace (max-width: 676px) {
 		.split {
 			grid-template-columns: 1fr;
 		}

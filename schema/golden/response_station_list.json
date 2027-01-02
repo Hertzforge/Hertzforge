@@ -167,7 +167,7 @@
    {
     "kind": "dt9837",
     "title": "DT9837A",
-    "experimental": true,
+    "experimental": false,
     "available": true,
     "unavailable": null,
     "scanned_unix": 1793577600,
@@ -204,7 +204,7 @@
         "label": "ao0"
        }
       ],
-      "experimental": true
+      "experimental": false
      }
     ]
    },
@@ -276,7 +276,21 @@
    "source": "HARDWARE",
    "inputs": 4,
    "outputs": 4,
-   "timing_family": "cDAQ1"
+   "timing_family": "cDAQ1",
+   "sample_rates_hz": [
+    2048,
+    2560,
+    3200,
+    4266.666666666667,
+    5120,
+    6400,
+    8533.333333333334,
+    10240,
+    12800,
+    17066.666666666668,
+    25600,
+    51200
+   ]
   }
  }
 }

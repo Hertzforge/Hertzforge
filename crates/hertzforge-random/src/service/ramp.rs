@@ -167,6 +167,56 @@ fn walk(level: f64, target: f64, rate: f64, seconds: f64) -> f64 {
     }
 }
 
+/// The drive power the ramp gave each block sent, so that a response is read against the
+/// level it answers and not the one the drive has reached since. A station that takes a
+/// second to answer hears most of a control segment from the segment before it.
+#[derive(Debug, Default)]
+pub(crate) struct SentLevels {
+    /// Frames of each block and its power relative to 0 dB, oldest first.
+    blocks: std::collections::VecDeque<(usize, f64)>,
+}
+
+impl SentLevels {
+    /// The output starts anew: nothing sent before is still to be heard.
+    pub(crate) fn clear(&mut self) {
+        self.blocks.clear();
+    }
+
+    /// Add one segment's blocks, whose gains are relative to `base_db`, and forget what
+    /// `keep` frames no longer reach.
+    pub(crate) fn sent(&mut self, base_db: f64, gains: &[(usize, f64)], keep: usize) {
+        let base = 10f64.powf(base_db / 10.0);
+        self.blocks
+            .extend(gains.iter().map(|&(n, gain)| (n, gain * base)));
+        let mut held: usize = self.blocks.iter().map(|b| b.0).sum();
+        while let Some(&(n, _)) = self.blocks.front() {
+            if self.blocks.len() < 2 || held - n < keep {
+                break;
+            }
+            held -= n;
+            self.blocks.pop_front();
+        }
+    }
+
+    /// The mean power of the `frames` that ended `lag` frames before the last one sent.
+    /// What was sent before the first block kept is taken to be at its level.
+    pub(crate) fn mean(&self, lag: usize, frames: usize) -> Option<f64> {
+        let first = self.blocks.front()?.1;
+        let (mut skip, mut left, mut sum) = (lag, frames, 0.0);
+        for &(n, power) in self.blocks.iter().rev() {
+            let skipped = skip.min(n);
+            skip -= skipped;
+            let taken = (n - skipped).min(left);
+            left -= taken;
+            sum += power * taken as f64;
+            if left == 0 {
+                break;
+            }
+        }
+        (frames > 0).then(|| (sum + first * left as f64) / frames as f64)
+    }
+}
+
 /// Scale one output block by the ramp's walk over it, relative to `base_db` (the
 /// level the block's drive was synthesized at): the gain moves linearly in dB from
 /// the level at the block's start to the level at its end, so no block carries a
@@ -284,5 +334,26 @@ mod tests {
         r.set(-20.0);
         scale_block(&r, -20.0, 1000.0, &mut same);
         assert!(same.iter().all(|&x| x == 0.5));
+    }
+
+    /// A response is read against the level it answers: `lag` frames back, over its own
+    /// length, and at the first level kept where it reaches further than that.
+    #[test]
+    fn a_late_response_is_read_at_the_level_it_answers() {
+        let mut sent = SentLevels::default();
+        assert_eq!(sent.mean(0, 10), None);
+        sent.sent(0.0, &[(10, 1.0), (10, 1.0)], 40);
+        sent.sent(-10.0, &[(10, 1.0), (10, 1.0)], 40);
+        let near = |a: Option<f64>, b: f64| assert!((a.unwrap() - b).abs() < 1e-12, "{a:?} {b}");
+        near(sent.mean(0, 20), 0.1);
+        near(sent.mean(20, 20), 1.0);
+        near(sent.mean(15, 20), (15.0 + 0.5) / 20.0);
+        near(sent.mean(35, 20), 1.0);
+        // What no response can reach any more is dropped, and only that.
+        sent.sent(-20.0, &[(10, 1.0)], 30);
+        near(sent.mean(20, 10), 0.1);
+        assert_eq!(sent.blocks.len(), 3);
+        sent.clear();
+        assert_eq!(sent.mean(0, 10), None);
     }
 }

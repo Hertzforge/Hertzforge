@@ -420,6 +420,11 @@ fn a_running_status_is_the_golden_event() {
                     message: "no shaker record".into(),
                 },
             ],
+            limits: vec![sds_control::limit_review::row(
+                Some(5),
+                "Bracket",
+                &[(310.0, -2.0), (320.0, -6.0), (330.0, 1.5)],
+            )],
         }),
         streaming: true,
         record: Some(sds_control::random::view::RecordRef {

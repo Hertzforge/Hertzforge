@@ -141,6 +141,31 @@ pub enum SweepTarget {
     WhicheverFirst { sweeps: u32, duration_s: f64 },
 }
 
+/// Which way the sweeps of a run go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SweepPath {
+    /// Up and down by turns: the sweep turns round at each end of the band.
+    #[default]
+    UpDown,
+    /// Every sweep runs up; between two, the tone goes back to the bottom of
+    /// the band with nothing driven, and that return is not counted.
+    EveryUp,
+    /// Every sweep runs down.
+    EveryDown,
+}
+
+impl SweepPath {
+    /// The one direction the sweeps run, when there is one.
+    pub fn only(self) -> Option<SweepDirection> {
+        match self {
+            SweepPath::UpDown => None,
+            SweepPath::EveryUp => Some(SweepDirection::Up),
+            SweepPath::EveryDown => Some(SweepDirection::Down),
+        }
+    }
+}
+
 /// Config for [`BidirSweep`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BidirSweepConfig {
@@ -204,6 +229,10 @@ pub struct BidirSweep {
     elapsed_test_s: f64,
     held: bool,
     done: bool,
+    path: SweepPath,
+    /// A one-direction sweep is at the end of its band and waits there: the
+    /// caller takes the drive to zero and then calls [`BidirSweep::land`].
+    at_end: bool,
 }
 
 impl BidirSweep {
@@ -256,8 +285,52 @@ impl BidirSweep {
             elapsed_test_s: 0.0,
             held: false,
             done: false,
+            path: SweepPath::UpDown,
+            at_end: false,
             cfg: BidirSweepConfig { rate, ..cfg },
         })
+    }
+
+    /// Run the sweeps along `path`. A one-direction path sets the direction; a
+    /// start at the edge it runs out of becomes a start at the other one.
+    pub fn with_path(mut self, path: SweepPath) -> Self {
+        self.path = path;
+        if let Some(d) = path.only() {
+            self.direction = d;
+            if self.f_hz == self.edge_toward(d) {
+                self.f_hz = self.edge_toward(d.flip());
+            }
+        }
+        self
+    }
+
+    fn edge_toward(&self, d: SweepDirection) -> f64 {
+        match d {
+            SweepDirection::Up => self.cfg.band.1,
+            SweepDirection::Down => self.cfg.band.0,
+        }
+    }
+
+    /// Whether a one-direction sweep waits at the end of its band for
+    /// [`BidirSweep::land`]. The frequency and the test clock stand still.
+    pub fn at_end(&self) -> bool {
+        self.at_end
+    }
+
+    /// Put the tone back where the next one-direction sweep starts. Call it with
+    /// nothing driven. An operator's move made since the end was reached stands.
+    pub fn land(&mut self) -> f64 {
+        if self.at_end {
+            self.at_end = false;
+            self.f_hz = self.edge_toward(self.direction.flip());
+        }
+        self.f_hz
+    }
+
+    /// End the run here: what sets its length is met.
+    pub fn finish(&mut self) {
+        self.done = true;
+        self.at_end = false;
     }
 
     fn sweeps_target(&self) -> Option<u32> {
@@ -285,7 +358,7 @@ impl BidirSweep {
     /// `dt` are fine), each arrival counts one sweep, and a met target stops
     /// the sweep AT the stopping point (remaining tick time is discarded).
     pub fn tick(&mut self, dt: f64) -> f64 {
-        if self.held || self.done || dt <= 0.0 || dt.is_nan() {
+        if self.held || self.done || self.at_end || dt <= 0.0 || dt.is_nan() {
             return self.f_hz;
         }
         // Cap this tick's driving time at the remaining test duration.
@@ -302,7 +375,12 @@ impl BidirSweep {
             if t_edge <= 0.0 {
                 // Already AT the edge we are pointing at (e.g. after a jog to
                 // the edge): flip inward without counting - a zero-length
-                // pass is not a sweep (the jog rule).
+                // pass is not a sweep (the jog rule). A one-direction sweep moved
+                // to the end it runs to goes back to where it starts.
+                if self.path.only() == Some(self.direction) {
+                    self.at_end = true;
+                    break;
+                }
                 self.direction = self.direction.flip();
                 continue;
             }
@@ -322,13 +400,26 @@ impl BidirSweep {
                 self.f_hz = toward;
                 self.elapsed_test_s += t_edge;
                 t -= t_edge;
+                // The end a one-direction sweep starts from, reached because the
+                // operator reversed it: turned back, and not a sweep.
+                if self.path.only().is_some_and(|d| d != self.direction) {
+                    self.direction = self.direction.flip();
+                    continue;
+                }
                 self.sweeps_done += 1;
-                self.direction = self.direction.flip();
                 if let Some(n) = self.sweeps_target() {
                     if self.sweeps_done >= n {
                         self.done = true;
-                        break;
                     }
+                }
+                if self.path.only().is_none() {
+                    self.direction = self.direction.flip();
+                } else {
+                    self.at_end = !self.done;
+                    break;
+                }
+                if self.done {
+                    break;
                 }
             }
         }
@@ -376,6 +467,7 @@ impl BidirSweep {
             return self.f_hz;
         }
         self.f_hz = clamp_to_band(hz, self.cfg.band);
+        self.at_end = false;
         self.f_hz
     }
 
@@ -387,6 +479,7 @@ impl BidirSweep {
             return;
         }
         self.f_hz = clamp_to_band(self.f_hz + delta_hz, self.cfg.band);
+        self.at_end = false;
     }
 
     /// Current frequency command, Hz.
@@ -427,7 +520,7 @@ impl BidirSweep {
     /// The sweep rate now, Hz per second, signed by the direction: what the law
     /// moves the frequency at from here. Zero while held or done.
     pub fn rate_hz_per_s(&self) -> f64 {
-        if self.held || self.done {
+        if self.held || self.done || self.at_end {
             return 0.0;
         }
         let magnitude = match self.cfg.rate {
@@ -446,7 +539,7 @@ impl BidirSweep {
         let SweepRate::LogOctPerMin(r) = self.cfg.rate else {
             return None;
         };
-        if self.held || self.done {
+        if self.held || self.done || self.at_end {
             return Some(0.0);
         }
         Some(match self.direction {
@@ -577,6 +670,11 @@ impl DwellRun {
 
     pub fn held(&self) -> bool {
         self.held
+    }
+
+    /// End the dwell here: what sets its length is met.
+    pub fn finish(&mut self) {
+        self.done = true;
     }
 
     pub fn done(&self) -> bool {
@@ -816,9 +914,10 @@ pub enum RstdDwellMode {
 pub struct RstdConfig {
     /// Search band `(lo, hi)`, Hz. Also the dwell tracker's clamp band.
     pub band: (f64, f64),
-    /// Search drive level in dB relative to the full profile target
-    /// (informational for the SERVICE, which owns levels; the scheduler emits
-    /// frequency only). Typical -20.
+    /// Level of the search in dB relative to the full profile target: the drive
+    /// is held at it until the dwell, which takes the schedule's level (the
+    /// scheduler emits frequency only; [`LadderPlan::with_search_level`] commands
+    /// this). Typical -20.
     pub level_db: f64,
     /// Search sweep rate (magnitude; the search always sweeps UP from the
     /// band's low edge).
@@ -1210,8 +1309,14 @@ pub struct LadderProgress {
 #[derive(Debug, Clone)]
 pub struct LadderPlan {
     cfg: LadderConfig,
+    /// How long each level of the table lasts, one each; empty: `per_rung` for
+    /// every level but the last and `full_for` for that one.
+    holds: Vec<RungFor>,
     rung_idx: usize,
     level_db: f64,
+    /// A resonance search's own level, commanded in place of the schedule's while
+    /// the search runs; the schedule goes on beneath it.
+    search_db: Option<f64>,
     rung_elapsed_s: f64,
     rung_sweeps: u32,
     held: bool,
@@ -1264,7 +1369,9 @@ impl LadderPlan {
             .ok_or_else(|| ControlError::BadConfig("ladder table is empty".into()))?;
         Ok(LadderPlan {
             level_db: cfg.start_db,
+            search_db: None,
             cfg,
+            holds: Vec::new(),
             rung_idx,
             rung_elapsed_s: 0.0,
             rung_sweeps: 0,
@@ -1275,6 +1382,39 @@ impl LadderPlan {
             refused: None,
             refused_idx: None,
         })
+    }
+
+    /// Give each level its own length, in the table's order, in place of
+    /// `per_rung` and `full_for`. An empty list changes nothing.
+    pub fn with_holds(mut self, holds: Vec<RungFor>) -> Result<Self, ControlError> {
+        if !holds.is_empty() && holds.len() != self.cfg.table_db.len() {
+            return Err(ControlError::BadConfig(format!(
+                "{} level lengths for {} levels",
+                holds.len(),
+                self.cfg.table_db.len()
+            )));
+        }
+        for h in &holds {
+            validate_rung_for(*h)?;
+        }
+        self.holds = holds;
+        Ok(self)
+    }
+
+    /// Command `db` until [`LadderPlan::end_search`], for a resonance search.
+    pub fn with_search_level(mut self, db: f64) -> Result<Self, ControlError> {
+        if !db.is_finite() {
+            return Err(ControlError::BadConfig(format!(
+                "the search level is not finite ({db})"
+            )));
+        }
+        self.search_db = Some(db);
+        Ok(self)
+    }
+
+    /// The search is over: the schedule's level is commanded from here.
+    pub fn end_search(&mut self) {
+        self.search_db = None;
     }
 
     /// The lowest level the output can make, dB, at the drive in force: one
@@ -1371,6 +1511,9 @@ impl LadderPlan {
     }
 
     fn rung_rule(&self) -> RungFor {
+        if let Some(h) = self.holds.get(self.rung_idx) {
+            return *h;
+        }
         if self.rung_idx + 1 == self.cfg.table_db.len() {
             self.cfg.full_for
         } else {
@@ -1414,11 +1557,11 @@ impl LadderPlan {
     /// returns the commanded level in dB. The rung clock pauses during hold.
     pub fn tick(&mut self, dt: f64) -> f64 {
         if self.held || self.done || dt <= 0.0 || dt.is_nan() {
-            return self.level_db;
+            return self.level_db();
         }
         self.rung_elapsed_s += dt;
         self.advance_if_met();
-        self.level_db
+        self.level_db()
     }
 
     /// Report one completed sweep pass to the rung counter (only meaningful
@@ -1505,7 +1648,7 @@ impl LadderPlan {
 
     /// The commanded level in dB.
     pub fn level_db(&self) -> f64 {
-        self.level_db
+        self.search_db.unwrap_or(self.level_db)
     }
 
     /// The active rung index.
@@ -1521,7 +1664,7 @@ impl LadderPlan {
     pub fn progress(&self) -> LadderProgress {
         LadderProgress {
             rung_index: self.rung_idx,
-            level_db: self.level_db,
+            level_db: self.level_db(),
             rung_elapsed_s: self.rung_elapsed_s,
             rung_sweeps_done: self.rung_sweeps,
             state: if self.done {

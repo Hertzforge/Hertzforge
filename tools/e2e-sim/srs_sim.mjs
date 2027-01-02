@@ -19,8 +19,8 @@
 //    its table.
 // 4. Control: the SRS laws from the service; a law file imported by its path shows its parameters
 //    from its manifest; the built-in law is chosen again for the run.
-// 5. Proceed to Run applies; Start identifies; the review hold brings the identified gain and the
-//    coherence forward, with the burst's peak against its cap; Proceed.
+// 5. Proceed to Run applies; Start identifies; the System ID page comes forward with the
+//    identified gain, the coherence and the review, with the burst's peak against its cap; Proceed.
 // 6. Pulses fill the table and the SRS page follows; the level card's words; pulse starts are at
 //    least the time between pulses apart; a page opened in a window of its own follows the run;
 //    two pulses picked in the table lay over the SRS page; the run completes.
@@ -248,16 +248,19 @@ try {
 	await tid(a, 'act-start').click();
 	await until(a, 'the review hold', async (p) => (await runState(p)) === 'review', 120_000);
 	check('the review hold says what it waits for', await tid(a, 'srs-review').isVisible());
-	check('and brings the identified gain forward', (await pageName(a)) === 'Identification');
+	check('and the System ID page is forward', (await pageName(a)) === 'System ID');
 	await until(a, 'the identified gain', async (p) => {
 		const t = await text(p, 'srs-page-view');
 		return /\|H\||Gain/i.test(t) && /Coherence/.test(t);
 	}, 20_000);
 	check('the gain and the coherence are drawn', true);
+	check('with the review of what was identified', await tid(a, 'sysid-review').isVisible(), await text(a, 'review-count'));
 	check('the burst is held under its cap in volts, in words', /Burst [\d.]+ V pk, held at [\d.]+/.test(await text(a, 'srs-identification-facts')), await text(a, 'srs-identification-facts'));
 	await neverLive(a, 'review');
 	await shot(a, 'review');
 	await tid(a, 'review-proceed').click();
+	await until(a, 'the run pages again', async (p) => (await pageName(p)) === 'SRS', 60_000);
+	check('the run pages come back as the pulses start', true);
 	await until(a, 'three pulses', async (p) => (await pulsesFired(p)) >= 3, 120_000);
 	await showPage(a, 'SRS');
 	const srsPage = await text(a, 'srs-page-view');

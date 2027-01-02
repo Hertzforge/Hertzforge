@@ -6,8 +6,8 @@
 use hertzforge_channel_table::{ChannelRole, ChannelTable, Units};
 use hertzforge_sine::{
     BandwidthMode, ColaWaveform, CompositeMode, CompressionPreset, DwellFor, Quantity,
-    RstdDwellMode, RungFor, SineMode, SineTestConfig, StepSpacing, SweepDirection, SweepRate,
-    SweepTarget,
+    RstdDwellMode, RungFor, SineMode, SineTestConfig, StepSpacing, SweepDirection, SweepPath,
+    SweepRate, SweepTarget,
 };
 use sds_control::sine::config::{self, CheckContext, WireSine};
 use sds_control::table;
@@ -139,6 +139,11 @@ fn every_wire_field_reaches_the_controllers_configuration() {
                 == SweepTarget::WhicheverFirst { sweeps: 6, duration_s: 5000.0 })
             },
         ),
+        ("test.path", json!("every_down"), |c, _| {
+            c.schedule.path == SweepPath::EveryDown
+                && matches!(&c.mode, SineMode::Sweep(s)
+                    if s.initial_direction == SweepDirection::Down)
+        }),
         ("acquisition.fs_hz", json!(25600), |c, _| {
             c.fs_hz == Some(25_600.0) && c.control_tick_frames == 256
         }),
@@ -160,6 +165,19 @@ fn every_wire_field_reaches_the_controllers_configuration() {
         ("schedule.full_level", json!({"sweeps": 3}), |c, _| {
             c.ladder.full_for == RungFor::Sweeps(3)
         }),
+        (
+            "schedule.holds",
+            json!([{"sweeps": 1}, {"sweeps": 2}, {"seconds": 9}, {"sweeps": 4}]),
+            |c, _| {
+                c.schedule.holds
+                    == vec![
+                        RungFor::Sweeps(1),
+                        RungFor::Sweeps(2),
+                        RungFor::Seconds(9.0),
+                        RungFor::Sweeps(4),
+                    ]
+            },
+        ),
         ("identification.level_db", json!(-24), |c, _| {
             c.sysid_level_db == -24.0 && c.ladder.sysid_level_db == -24.0
         }),
@@ -491,8 +509,8 @@ fn each_refusal_is_named_at_its_field() {
             "control.weights[0].weight",
         ),
         (
-            "control.tracking",
-            json!({"kind": "fixed", "hz": 0.001}),
+            "test.rate",
+            json!({"law": "log", "oct_per_min": 1.0e6}),
             "tracking_lag",
             "control.tracking",
         ),
@@ -721,53 +739,50 @@ fn the_built_in_named_without_its_compression_takes_its_declared_default() {
     }
 }
 
-/// The identification burst plays before the loop engages, unclamped by the drive
-/// ceiling. The bench case: a -3 dB burst (0.0354 V pk) under a 0.03 V ceiling was
-/// accepted by configure and by arm. The burst's level is now under the ceiling
-/// (with no 0.05 V cap since 2026-12-05, Kevin's decision), so at every accepted
-/// level it peaks at or under the ceiling, and at 0 dB at the ceiling itself:
-/// the bench case peaks at 0.0212 V and configures, and no accepted level or
-/// ceiling can reach the `identification_over_ceiling` refusal, which stays as a
-/// backstop. Red if the burst's reference were ever above the ceiling.
+/// The identification's level is the control response against the test's own, so every accepted
+/// level configures under any ceiling, and what the derived facts say of it follows the profile
+/// and the level and never the ceiling. The ceiling is held where the noise is played.
 #[test]
-fn an_identification_burst_is_never_over_the_drive_ceiling() {
+fn the_identification_level_is_set_against_the_test() {
+    let rms = |c: &Value| {
+        wire(c)
+            .identification_g_rms(wire(c).test.band())
+            .expect("the profile covers the band")
+    };
     let mut c = golden();
-    set(&mut c, "limits.drive_vpk_ceiling", json!(0.03));
-    set(&mut c, "limits.drive_vpk_abort", json!(0.06));
-    set(&mut c, "identification.level_db", json!(-3));
-    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
-    let bench = hertzforge_sine::service::sysid_burst_peak_vpk(-3.0, 0.03);
-    assert!((bench - 0.0212).abs() < 0.0001, "{bench}");
-    // Bench S4c: a 0.005 V ceiling, the level -20 dB.
-    set(&mut c, "limits.drive_vpk_ceiling", json!(0.005));
-    set(&mut c, "limits.drive_vpk_abort", json!(0.01));
-    set(&mut c, "identification.level_db", json!(-20));
-    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
-    for ceiling in [1e-4, 0.001, 0.005, 0.03, 0.05, 0.0707, 1.0, 10.0] {
-        for tenth in -600..=0 {
-            let level = tenth as f64 / 10.0;
-            let peak = hertzforge_sine::service::sysid_burst_peak_vpk(level, ceiling);
-            assert!(
-                peak <= ceiling * (1.0 + 1e-12),
-                "{level} dB under a {ceiling} V ceiling peaks at {peak} V"
-            );
-        }
-        assert_eq!(
-            hertzforge_sine::service::sysid_burst_peak_vpk(0.0, ceiling),
-            ceiling,
-            "0 dB is the ceiling itself"
-        );
+    set(&mut c, "identification.level_db", json!(0));
+    let test = rms(&c);
+    for ceiling in [1e-4, 0.005, 0.05, 1.0, 9.0] {
         set(&mut c, "limits.drive_vpk_ceiling", json!(ceiling));
-        set(&mut c, "limits.drive_vpk_abort", json!(ceiling * 2.0));
-        set(&mut c, "identification.level_db", json!(0));
-        assert!(
-            !refusals(&c, 1)
-                .iter()
-                .any(|(r, _)| r == "identification_over_ceiling"),
-            "{ceiling}: {:?}",
-            refusals(&c, 1)
-        );
+        set(&mut c, "limits.drive_vpk_abort", json!(ceiling * 1.1));
+        for level in [-60.0, -20.0, 0.0] {
+            set(&mut c, "identification.level_db", json!(level));
+            assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+            let want = test * 10f64.powf(level / 20.0);
+            let got = rms(&c);
+            assert!((got / want - 1.0).abs() < 1e-9, "{level} dB: {got} g rms");
+        }
     }
+}
+
+/// A flat 1 g band reads the sine's own rms, and a dwell its target at the tone.
+#[test]
+fn the_identification_reference_is_the_sines_rms() {
+    use hertzforge_sine::service::spec_reference_grms;
+    use hertzforge_sine::{ProfileRow, SineProfile};
+    let mut p = SineProfile::new("flat, then twice");
+    p.push(ProfileRow::accel(20.0, 1.0));
+    p.push(ProfileRow::accel(200.0, 1.0));
+    p.push(ProfileRow::accel(200.0, 2.0));
+    p.push(ProfileRow::accel(2000.0, 2.0));
+    let flat = spec_reference_grms(&p, (20.0, 199.0)).unwrap();
+    assert!((flat - 0.5f64.sqrt()).abs() < 1e-3, "{flat}");
+    // Half the octaves at 1 g and half at 2 g.
+    let both = spec_reference_grms(&p, (20.0, 2000.0)).unwrap();
+    assert!((both - 1.25f64.sqrt()).abs() < 2e-3, "{both}");
+    let tone = spec_reference_grms(&p, (500.0, 500.0)).unwrap();
+    assert!((tone - 2f64.sqrt()).abs() < 1e-9, "{tone}");
+    assert_eq!(spec_reference_grms(&p, (5.0, 10.0)), None);
 }
 
 /// An abort equal to the ceiling is allowed but aborts the run the first time the drive
@@ -865,4 +880,134 @@ fn a_band_under_the_identification_floor_is_warned_at_configure() {
     set(&mut c, "test.band_hz", json!([50.0, 10000.0]));
     let (r, _) = wire(&c).check(&ctx);
     assert!(!warned(&r));
+}
+
+/// With no end of its own, a test is as long as its level schedule says and the
+/// controller ends it there. One with an end runs as it always did.
+#[test]
+fn without_an_end_the_level_schedule_alone_sets_the_sweeps() {
+    let derived = |c: &Value| {
+        let w = wire(c);
+        let t = table(false);
+        let law = |id: &str| sds_control::laws::sine_lookup(None, id);
+        let ctx = CheckContext {
+            table: &t,
+            law: &law,
+            timeout_s: 30.0,
+            station_outputs: 1,
+        };
+        let (r, d) = w.check(&ctx);
+        d.unwrap_or_else(|| panic!("{:?}", r.errors)).to_json()
+    };
+    let mut c = golden();
+    c["test"] = json!({"kind": "sweep", "band_hz": [50, 800], "path": "every_up",
+                       "rate": {"law": "log", "oct_per_min": 8}});
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-6, -3, 0], "start_db": -6,
+                           "holds": [{"sweeps": 1}, {"sweeps": 2}, {"sweeps": 4}]});
+    let d = derived(&c);
+    // Four octaves at 8 a minute: 30 s a sweep.
+    assert_eq!(d["total_sweeps"], 7);
+    assert_eq!(d["test_s"], 210);
+    let b = build(&c);
+    assert!(b.schedule.ends_run);
+    assert_eq!(b.schedule.path, SweepPath::EveryUp);
+
+    // A start part way along the band shortens the first sweep only, and a start
+    // part way up the schedule leaves the levels under it out.
+    c["test"]["start_hz"] = json!(200);
+    c["schedule"]["start_db"] = json!(-3);
+    let d = derived(&c);
+    assert_eq!(d["total_sweeps"], 6);
+    assert_eq!(d["test_s"], 165);
+
+    // Manual: the operator ends it, so there is no count and no time to give.
+    c["schedule"]["mode"] = json!("manual");
+    let d = derived(&c);
+    assert_eq!(
+        (&d["total_sweeps"], &d["test_s"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(build(&c).schedule.ends_run);
+
+    // A dwell: each level its own seconds.
+    c["test"] = json!({"kind": "dwell", "freq_hz": 100});
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0], "start_db": -6,
+                           "holds": [{"seconds": 5}, {"seconds": 60}]});
+    assert_eq!(derived(&c)["test_s"], 65);
+    assert!(build(&c).schedule.ends_run);
+
+    // The form from before: the test's end is the run's, whatever the levels say.
+    c["test"] = json!({"kind": "sweep", "band_hz": [50, 800], "end": {"sweeps": 9},
+                       "rate": {"law": "log", "oct_per_min": 8}});
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0], "start_db": -6,
+                           "per_level": {"sweeps": 1}, "full_level": {"sweeps": 1}});
+    let d = derived(&c);
+    assert_eq!((&d["total_sweeps"], &d["test_s"]), (&json!(9), &json!(270)));
+    let b = build(&c);
+    assert!(!b.schedule.ends_run && b.schedule == Default::default());
+    assert!(matches!(&b.mode, SineMode::Sweep(s) if s.target == SweepTarget::Sweeps(9)));
+}
+
+#[test]
+fn every_level_says_how_long_it_lasts() {
+    let mut c = golden();
+    c["test"].as_object_mut().unwrap().remove("end");
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-6, -3, 0], "start_db": -6,
+                           "holds": [{"sweeps": 1}, {"sweeps": 2}]});
+    let has = |c: &Value, reason: &str, at: &str| {
+        let r = refusals(c, 1);
+        assert!(r.iter().any(|(x, f)| x == reason && f == at), "{r:?}");
+    };
+    has(&c, "holds_not_one_per_level", "schedule.holds");
+    c["schedule"]["holds"] = json!([{"sweeps": 1}, {"sweeps": 0}, {"sweeps": 2}]);
+    has(&c, "out_of_range", "schedule.holds[1].sweeps");
+    c["test"] = json!({"kind": "dwell", "freq_hz": 100});
+    c["schedule"]["holds"] = json!([{"seconds": 1}, {"seconds": 1}, {"sweeps": 2}]);
+    has(&c, "out_of_range", "schedule.holds[2].sweeps");
+}
+
+/// The scale is on the peak g or in dB, every quantity of the profile alike, and one under the
+/// spec asks nothing. A level over 0 dB of a spec scaled down is still asked, as scaled.
+#[test]
+fn a_scaled_profile_runs_scaled_and_keeps_its_rows_as_sent() {
+    let mut c = golden();
+    c["profile"]["rows"][0] = json!({"freq_hz": 20, "quantity": "disp_pp_in", "value": 0.01});
+    let plain = wire(&c);
+    let scaled = |by: &str, value: f64, top: f64| {
+        let mut c = c.clone();
+        c["profile"]["scale"] = json!({"by": by, "value": value});
+        c["schedule"] = json!({"levels_db": [-6, top]});
+        wire(&c)
+    };
+    for (w, times) in [
+        (scaled("peak_g", 0.5, 0.0), 0.5),
+        (scaled("db", 6.0, 0.0), 1.995),
+    ] {
+        assert_eq!(w.sent_profile, plain.profile);
+        for (a, b) in w.profile.rows.iter().zip(&plain.profile.rows) {
+            assert!((a.value / b.value - times).abs() < 1e-3, "{a:?} of {b:?}");
+        }
+    }
+    assert!(plain.applied_scale().is_none() && plain.above_spec().is_none());
+    assert!(scaled("peak_g", 1.0, 0.0).applied_scale().is_none());
+    assert!(scaled("db", -6.0, 0.0).above_spec().is_none());
+    assert!(scaled("db", -3.0, 3.0).above_spec().unwrap().as_scaled);
+    assert_eq!(scaled("db", 3.0, 3.0).above_spec().unwrap().db, 6.0);
+    for (by, value) in [
+        ("peak_g", 0.0),
+        ("peak_g", -2.0),
+        ("peak_g", 4.1),
+        ("db", 12.5),
+    ] {
+        let mut c = c.clone();
+        c["profile"]["scale"] = json!({"by": by, "value": value});
+        let found = refusals(&c, 1);
+        assert!(
+            found.contains(&("out_of_range".into(), "profile.scale.value".into())),
+            "{by} {value}: {found:?}"
+        );
+    }
+    let mut c = c.clone();
+    c["profile"]["scale"] = json!({"by": "g_rms", "value": 2});
+    assert!(config::parse(&c).is_err(), "a sine is scaled on its peak");
 }

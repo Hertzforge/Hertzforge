@@ -15,6 +15,7 @@
 import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
+import type { ShockAboveSpec } from '$lib/protocol/shock';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LogEntry, RunRecordRef, View, StationClass } from '$lib/protocol/types';
 import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
@@ -170,6 +171,11 @@ export class SrsStore {
 	/** The setup this screen applied: the run it made and the setup's key. */
 	held = $state.raw<HeldKey | null>(null);
 
+	/** What a run above its test spec comes to, while the operator is asked about it. */
+	aboveSpecAsk = $state.raw<ShockAboveSpec | null>(null);
+	/** The words given past the feasibility check by the arm that is waiting on that question. */
+	private armAck: string | undefined;
+
 	// ---- feedback --------------------------------------------------------------------------
 	busy = $state<string | null>(null);
 	#refusal = $state.raw<Refusal | null>(null);
@@ -227,6 +233,16 @@ export class SrsStore {
 	/** The channels the run's streams would hold: every enabled input and the drive. */
 	get recordChannels(): number {
 		return this.rows.filter((r) => r.enabled).length;
+	}
+
+	/** What the service derived from the draft as it stands. */
+	get derived() {
+		return this.check && this.checkedKey === this.key ? this.check.derived : null;
+	}
+
+	/** The scale on the test spec, dB, which every level runs from. */
+	get specScaleDb(): number {
+		return this.setup.scale.how === 'none' ? 0 : (this.derived?.scale?.db ?? 0);
 	}
 
 	/** The sample rate the run asks for, for the size its streams take. */
@@ -758,6 +774,7 @@ export class SrsStore {
 		}
 		this.status = res.state;
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('srs', config, key);
 		this.served = { run_id: res.state.run_id, config, derived: res.derived, views: [] };
 		void this.loadPulses(res.state.run_id);
 		void this.readServed();
@@ -768,8 +785,32 @@ export class SrsStore {
 	async arm(ack?: string): Promise<boolean> {
 		const res = await this.act<SrsState>(ack ? 'Arm Past Feasibility' : 'Arm', 'srs.arm', ack ? { override_ack: ack } : {});
 		if (res) this.onStatus(res);
+		else this.askAboveSpec(ack);
 		return res !== null;
 	}
+
+	/** An arm refused because the run goes above its test spec asks the operator (`AboveSpecDialog`). */
+	private askAboveSpec(ack?: string) {
+		if (this.#refusal?.reason !== 'above_spec_unconfirmed') return;
+		this.aboveSpecAsk = (this.#refusal.detail?.above_spec as ShockAboveSpec | undefined) ?? null;
+		this.armAck = ack;
+	}
+
+	/** The operator confirmed that the run goes above the test spec: arm it. The service asks once a run. */
+	async confirmAboveSpec(): Promise<boolean> {
+		if (!this.aboveSpecAsk) return false;
+		this.aboveSpecAsk = null;
+		const res = await this.act<SrsState>('Arm', 'srs.arm', { above_spec_confirmed: true, ...(this.armAck ? { override_ack: this.armAck } : {}) });
+		if (res) this.onStatus(res);
+		return res !== null;
+	}
+
+	/** The operator went back: nothing is armed. */
+	cancelAboveSpec() {
+		this.aboveSpecAsk = null;
+		if (this.#refusal?.reason === 'above_spec_unconfirmed') this.#refusal = null;
+	}
+
 
 	/** Identification first, then the review hold or the first pulse. */
 	async start(): Promise<boolean> {
@@ -777,7 +818,7 @@ export class SrsStore {
 		if (res) {
 			this.onStatus(res);
 			this.step = 'run';
-		}
+		} else this.askAboveSpec();
 		return res !== null;
 	}
 

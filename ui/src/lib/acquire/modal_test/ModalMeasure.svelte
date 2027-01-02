@@ -27,6 +27,7 @@
 	import type { ModalTestStore } from './modalTestStore.svelte';
 	import type { ModalVerb } from './modalTestVerbs';
 	import { burstNotes, forceNotes, forceSpectrumView, shakerTimeViews, overlayStyles, frfViews, hitViews, referenceSpectraView, dofName, secondImpactWords } from './modalTestViews';
+	import { armingWords } from '$lib/acquire/stationNow.svelte';
 	import { counterWords, frameDecayWords, MODAL_DRIVE_PHASE_WORDS, MODAL_OUTCOME_HELP, MODAL_OUTCOME_WORDS, refusalWords, modalStateHint, modalStateWords, num, reportLines, targetFlag, tileWords, verdictWords } from './modalTestWords';
 
 	interface Props {
@@ -177,7 +178,7 @@
 	<aside class="left">
 		<section class="panel state" data-testid="mt-state">
 			<p class="big" data-testid="mt-state-words">{modalStateWords(s?.state, mode)}</p>
-			<p class="hint">{modalStateHint(s?.state, mode, accept)}</p>
+			<p class="hint">{armingWords(s?.state) ?? modalStateHint(s?.state, mode, accept)}</p>
 			{#if !impact && s}<p class="hint" data-testid="mt-drive-phase">Drive: {MODAL_DRIVE_PHASE_WORDS[s.drive_phase]}</p>{/if}
 		</section>
 
@@ -427,6 +428,29 @@
 		min-height: 0;
 		min-width: 0;
 		overflow: auto;
+	}
+
+	/* no room for three columns: the acceptance under the run's bar, then the reading, then the plots, and the page scrolls under the bar */
+	@container workspace (max-width: 760px) {
+		.measure {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: none;
+			grid-auto-rows: max-content;
+			grid-template-areas: 'bar' 'right' 'left' 'center';
+			overflow-y: auto;
+		}
+
+		.bar {
+			position: sticky;
+			top: 0;
+			z-index: 2;
+		}
+
+		.left,
+		.right,
+		.center {
+			overflow: visible;
+		}
 	}
 
 	.panel {

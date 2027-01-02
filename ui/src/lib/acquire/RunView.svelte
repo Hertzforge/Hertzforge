@@ -21,6 +21,9 @@
 	import ModelPage from './model/ModelPage.svelte';
 	import ModelRun from './model/ModelRun.svelte';
 	import PreRunChecks from './PreRunChecks.svelte';
+	import IdentificationReview from './screen/IdentificationReview.svelte';
+	import ReviewMark from './screen/ReviewMark.svelte';
+	import { worstMark } from './screen/identification';
 	import RunVerbs from './RunVerbs.svelte';
 	import type { AcquireState } from './store.svelte';
 	import type { ActionId } from './actions';
@@ -83,8 +86,8 @@
 			if (p.plot.channels === 'control') return 'The setup has no control channel.';
 			return 'None of the chosen channels is in the run.';
 		}
-		if (p.plot.quantity === 'coherence') return 'Appears when system identification has measured it.';
-		return 'Appears with the first control loop.';
+		if (p.plot.quantity === 'coherence' || p.plot.quantity === 'frf') return 'Appears as system identification measures it.';
+		return run?.phase === 'sysid' ? 'Appears as system identification plays.' : 'Appears with the first control loop.';
 	}
 </script>
 
@@ -139,6 +142,7 @@
 						<p class="head"><strong>System Identification Passed</strong></p>
 						<p class="msg">Nothing drives at test level until you proceed.{gate ? ' ' + gate.text.replace(/^./, (c) => c.toUpperCase()) + '.' : ''}</p>
 						{#if !compact && !proceed.enabled && proceed.reason}<p class="msg" data-testid="proceed-why">{proceed.reason}</p>{/if}
+						{#if run?.review}<p class="msg found" data-testid="review-found"><ReviewMark mark={worstMark(run.review)} word={false} />{run.review.summary}. See System ID.</p>{/if}
 						<PreRunChecks feasibility={run?.feasibility} />
 					</div>
 					{#if !compact}
@@ -190,6 +194,8 @@
 		{:else}
 			<p class="aq-muted">Appears when a run starts.</p>
 		{/if}
+	{:else if kind === 'review'}
+		<IdentificationReview review={run?.review} />
 	{:else if kind === 'log'}
 		{#if recent.length}
 			<ol class="log" data-testid="live-log">
@@ -215,14 +221,15 @@
 <style>
 	.live {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		/* the controls keep their size while the page beside them has its least */
+		grid-template-columns: minmax(170px, 1fr) minmax(0, auto);
 		height: 100%;
 		min-height: 0;
 	}
 
 	.live.bottom {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-rows: minmax(100px, 1fr) minmax(0, auto);
 	}
 
 	.area {
@@ -281,6 +288,13 @@
 		margin-top: 2px;
 		font-size: var(--text-xs);
 		color: var(--text-2);
+	}
+
+	.found {
+		display: flex;
+		align-items: flex-start;
+		gap: 4px;
+		color: var(--text-1);
 	}
 
 	.verdict {

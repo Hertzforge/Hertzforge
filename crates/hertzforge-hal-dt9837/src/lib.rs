@@ -17,21 +17,26 @@ pub mod clock;
 pub mod config;
 #[cfg(test)]
 mod conformance;
+pub(crate) mod control_thread;
 pub(crate) mod driver;
 pub mod emulator;
 pub mod enumerate;
 pub mod error;
+pub mod multirate;
 pub(crate) mod offset;
 pub mod openlayers;
 pub mod ring;
+pub(crate) mod sensor_check;
 pub mod uldaq;
+pub(crate) mod watched;
 
 pub use backend::{DeviceIdentity, Dt9837Backend};
 pub use config::{plan_from_table, DtConfig, DtInput, DtInterface, DtOutput};
 pub use driver::{Coupling, InputRange, InputSetup, PRODUCT};
-pub use emulator::{Emulator, EmulatorParams, EmulatorProbe};
+pub use emulator::{EmulatedSensor, Emulator, EmulatorParams, EmulatorProbe};
 pub use enumerate::enumerate;
 pub use error::DtError;
+pub use multirate::Multirate;
 
 /// The rate a station is built at before a module configures it, Hz.
 pub const DT_BUILD_RATE_HZ: f64 = 51_200.0;
@@ -46,4 +51,32 @@ pub enum DriverChoice {
     /// The emulator: a model of the module written from its manual's numbers.
     /// Every device it shows is marked simulated.
     Emulator,
+}
+
+/// The drive a loop keeps queued behind that, frames: what an abort's ramp takes.
+pub fn output_reserve_frames(rate_hz: f64) -> usize {
+    (backend::ABORT_RAMP_MS / 1000.0 * rate_hz).ceil() as usize
+}
+
+/// [`output_reserve_frames`] for a run at `rate_hz` on [`Multirate`], in the run's frames.
+pub fn run_reserve_frames(rate_hz: f64) -> usize {
+    let m = multirate::multiple(rate_hz, true);
+    output_reserve_frames(rate_hz * m as f64).div_ceil(m)
+}
+
+/// [`output_lookahead_frames`] for a run at `rate_hz` on [`Multirate`], in the run's frames.
+pub fn run_lookahead_frames(lookahead_blocks: usize, block_frames: usize, rate_hz: f64) -> usize {
+    let m = multirate::multiple(rate_hz, true);
+    output_lookahead_frames(lookahead_blocks, block_frames * m, rate_hz * m as f64).div_ceil(m)
+}
+
+/// The drive a run writes before it hears any of it, frames: what the driver takes ahead
+/// of the output and the queue kept behind that.
+pub fn output_lookahead_frames(
+    lookahead_blocks: usize,
+    block_frames: usize,
+    rate_hz: f64,
+) -> usize {
+    emulator::uldaq_output_lead_frames(rate_hz)
+        + ring::lookahead_frames(lookahead_blocks, block_frames, rate_hz)
 }

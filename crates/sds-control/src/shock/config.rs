@@ -10,6 +10,7 @@
 
 use super::preview::{self, ReferenceFacts};
 use crate::protocol::{num, ErrorCode, MethodError};
+use crate::pulse::spec_scale::{self, AboveSpec, AppliedScale, Scale, Spec};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::shock::{CompensationConfig, CompensationShape};
@@ -19,7 +20,7 @@ use hertzforge_shock_common::{
     pulse_feasibility, DriveLimit, DriveMonitor, DriveMonitorKind, DrivePath,
     FeasibilityTolerances, LadderAdvance, RateModel, ShockLevelSchedule, ShockRunMode, TrainSpec,
 };
-use hertzforge_shock_host::service::firer::restart_tail_frames;
+use hertzforge_shock_host::service::{best_in_band, firer::restart_tail_frames};
 use hertzforge_shock_host::{
     CaptureRules, ClassicalControl, ClassicalPulseSpec, ClassicalShape, ClassicalTestConfig,
     GunfireSpec, MetaField, Polarity, ToleranceAbort, ToleranceStandard,
@@ -36,6 +37,10 @@ pub const DEFAULT_FS_HZ: f64 = 51_200.0;
 pub const FS_RANGE: (f64, f64) = (1000.0, 204_800.0);
 /// Accepted level range, dB relative to full level.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
+/// Accepted identification levels, dB against the pulse's peak, and the one a setup
+/// that names none plays at: the first level of the usual schedule.
+pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = hertzforge_shock_host::law::SYSID_LEVEL_DB_RANGE;
+pub const DEFAULT_IDENT_LEVEL_DB: f64 = -12.0;
 /// The most pulses one level may ask for.
 pub const MAX_PULSES_PER_RUNG: u32 = 1000;
 /// The most pulses at one level without a pass, when nothing is given.
@@ -124,7 +129,10 @@ pub struct WireFeasibility {
 pub struct WireShock {
     pub title: String,
     pub shape: ClassicalShape,
+    /// The pulse's peak as run: as sent, times `scale`.
     pub amplitude_g: f64,
+    pub spec_amplitude_g: f64,
+    pub scale: Option<Scale>,
     pub duration_ms: f64,
     pub polarity: Polarity,
     pub compensation: CompensationConfig,
@@ -146,7 +154,11 @@ pub struct WireShock {
     pub cooling_s: f64,
     pub settling_s: f64,
     pub compute_s: f64,
-    pub sysid_drive_vrms: f64,
+    /// The identification's largest peak against the pulse's, dB.
+    pub sysid_level_db: f64,
+    /// A drive the identification plays whatever the test, V rms, for a setup that
+    /// names one and no level.
+    pub sysid_drive_vrms: Option<f64>,
     pub sysid_duration_s: f64,
     pub sysid_nfft: u64,
     pub sysid_band_hz: (f64, f64),
@@ -238,18 +250,22 @@ pub struct Derived {
     pub call_budget_s: f64,
     /// The feasibility verdict and its words.
     pub feasibility: (&'static str, String),
+    pub scale: Option<AppliedScale>,
+    pub above_spec: Option<AboveSpec>,
 }
 
 impl Derived {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "grid": self.grid.to_json(),
             "reference": self.reference.to_json(),
             "quiet_window": self.quiet_window.to_json(),
             "spacing_s": num(round(self.spacing_s, 4)),
             "call_budget_s": num(round(self.call_budget_s, 4)),
             "feasibility": {"verdict": self.feasibility.0, "message": self.feasibility.1},
-        })
+        });
+        spec_scale::describe(&mut out, self.scale.as_ref(), self.above_spec.as_ref());
+        out
     }
 }
 
@@ -630,6 +646,7 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
     let c = Obj::of(config, "config")?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
     let pulse = parse_pulse(c.require("pulse")?, "config.pulse")?;
+    let scale = Scale::parse(&c.obj("pulse")?)?;
     let (standard, tolerance_abort, overshoot_abort) =
         parse_standard(c.m.get("standard"), "config.standard")?;
 
@@ -758,8 +775,9 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
     // The control band's default follows the rate, as the controller's own does.
     let base = ClassicalControl::new(fs_hz, drive_vpk_ceiling, drive_vpk_abort);
     let default_band = (base.band_lo_hz, base.band_hi_hz);
+    let mut sysid_level_db = DEFAULT_IDENT_LEVEL_DB;
     let mut sysid = (
-        base.sysid.drive_rms,
+        None,
         base.sysid.duration_s,
         base.sysid.nfft as u64,
         (base.sysid.f_lo_hz, base.sysid.f_hi_hz),
@@ -767,7 +785,12 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
         base.review_hold,
     );
     if let Some(i) = c.opt_obj("identification")? {
-        sysid.0 = i.f64_or("drive_vrms", sysid.0)?;
+        // A setup saved while the identification had a drive of its own keeps it; one
+        // that names a level is played at the level.
+        match i.opt_f64("level_db")? {
+            Some(db) => sysid_level_db = db,
+            None => sysid.0 = i.opt_f64("drive_vrms")?,
+        }
         sysid.1 = i.f64_or("duration_s", sysid.1)?;
         sysid.2 = i.opt_count("nfft")?.unwrap_or(sysid.2);
         sysid.3 = i.band("band_hz")?.unwrap_or(sysid.3);
@@ -939,7 +962,9 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
     Ok(WireShock {
         title,
         shape: pulse.shape,
-        amplitude_g: pulse.amplitude_g,
+        amplitude_g: pulse.amplitude_g * Scale::factor(scale),
+        spec_amplitude_g: pulse.amplitude_g,
+        scale,
         duration_ms: pulse.duration_ms,
         polarity: pulse.polarity,
         compensation: pulse.compensation,
@@ -961,6 +986,7 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
         cooling_s,
         settling_s,
         compute_s,
+        sysid_level_db,
         sysid_drive_vrms: sysid.0,
         sysid_duration_s: sysid.1,
         sysid_nfft: sysid.2,
@@ -1036,6 +1062,7 @@ pub fn field_words(field: &str) -> String {
         "cooling_s" => "The cooling time",
         "settling_s" => "The settling time",
         "compute_s" => "The compute time",
+        "level_db" => "The identification level",
         "drive_vrms" => "The identification drive",
         "duration_s" => "The identification length",
         "nfft" => "The identification block size",
@@ -1079,6 +1106,16 @@ impl WireShock {
         }
     }
 
+    /// The pulse as sent, with its scale and the levels it is run at.
+    pub fn test_spec(&self) -> Spec<'_> {
+        Spec {
+            peak_g: self.spec_amplitude_g,
+            of: "g peak",
+            scale: self.scale,
+            levels_db: &self.levels_db,
+        }
+    }
+
     /// The least time between pulse starts: the largest of the floors.
     pub fn spacing_s(&self) -> f64 {
         self.rate_model().effective_min_spacing(DrivePath::HostDac)
@@ -1109,10 +1146,21 @@ impl WireShock {
         }
     }
 
+    /// The largest peak the identification's control response is played for, g: the
+    /// pulse's less the identification's level. `None` where a drive was named instead.
+    pub fn identification_peak_g(&self) -> Option<f64> {
+        self.sysid_drive_vrms
+            .is_none()
+            .then(|| self.amplitude_g * 10f64.powf(self.sysid_level_db / 20.0))
+    }
+
     /// The closed-loop settings.
     pub fn control(&self) -> ClassicalControl {
         let mut c = ClassicalControl::new(self.fs_hz, self.drive_vpk_ceiling, self.drive_vpk_abort);
-        c.sysid.drive_rms = self.sysid_drive_vrms;
+        match self.sysid_drive_vrms {
+            Some(v) => c.sysid.drive_rms = v,
+            None => c.sysid_level_db = Some(self.sysid_level_db),
+        }
         c.sysid.duration_s = self.sysid_duration_s;
         c.sysid.nfft = usize::try_from(self.sysid_nfft).unwrap_or(usize::MAX);
         c.sysid.f_lo_hz = self.sysid_band_hz.0;
@@ -1345,6 +1393,8 @@ impl WireShock {
             "it is above 0 and at most 20 dB",
         );
 
+        self.test_spec().check(&mut r, "pulse.scale.value");
+
         // The pulse on its record can be built once these are sound.
         let pulse_sound = r.errors.is_empty();
 
@@ -1459,13 +1509,26 @@ impl WireShock {
         }
 
         // Identification.
-        out_of_range(
-            &mut r,
-            "identification.drive_vrms",
-            self.sysid_drive_vrms,
-            pos(self.sysid_drive_vrms) && self.sysid_drive_vrms < self.drive_vpk_ceiling,
-            "it is above 0 V rms and below the drive ceiling",
-        );
+        match self.sysid_drive_vrms {
+            Some(v) => out_of_range(
+                &mut r,
+                "identification.drive_vrms",
+                v,
+                pos(v) && v < self.drive_vpk_ceiling,
+                "it is above 0 V rms and below the drive ceiling",
+            ),
+            None => out_of_range(
+                &mut r,
+                "identification.level_db",
+                self.sysid_level_db,
+                (IDENT_LEVEL_DB_RANGE.0..=IDENT_LEVEL_DB_RANGE.1).contains(&self.sysid_level_db),
+                &format!(
+                    "it is from {} to {} dB against the pulse's peak",
+                    num(IDENT_LEVEL_DB_RANGE.0),
+                    num(IDENT_LEVEL_DB_RANGE.1)
+                ),
+            ),
+        }
         out_of_range(
             &mut r,
             "identification.duration_s",
@@ -1650,16 +1713,20 @@ impl WireShock {
                         m.channel
                     ),
                 ));
-            } else if control_row.is_some_and(|c| c != m.channel) {
-                // The judge measures and predicts each pulse on the control row only:
-                // a monitor on any other row would be accepted and never checked.
+            } else if m.kind == DriveMonitorKind::Predictive
+                && control_row.is_some_and(|c| c != m.channel)
+            {
+                // Every row is measured after each pulse, and only the control row
+                // is predicted before one: a predictive monitor elsewhere would be
+                // accepted and never checked.
                 r.errors.push(Item::field(
                     "monitor_not_measured",
                     format!("limits.monitors[{i}].channel"),
                     format!(
-                        "Classical Shock measures and predicts each pulse on the control row \
-                         ({}) only, so a monitor on channel {} would never be checked. Monitor \
-                         the control row, or run SRS Shock, which measures every monitored row.",
+                        "Classical Shock predicts each pulse on the control row ({}) only, so a \
+                         predictive monitor on channel {} would never be checked. Make it a \
+                         between-pulse monitor, which measures the channel after every pulse, or \
+                         monitor the control row.",
                         control_row.unwrap_or_default(),
                         m.channel
                     ),
@@ -1841,6 +1908,7 @@ impl WireShock {
         if !r.errors.is_empty() {
             return (r, None);
         }
+        r.warnings.extend(self.band_warning());
         let cfg = self.build();
         if let Err(e) = cfg.validate() {
             r.errors
@@ -1859,8 +1927,63 @@ impl WireShock {
             spacing_s,
             call_budget_s: self.law_budget * spacing_s,
             feasibility,
+            scale: self.test_spec().applied(),
+            above_spec: self.test_spec().above(),
         };
         (r, Some(derived))
+    }
+
+    /// Advice, never a refusal: the band and its blocks leave out slow content the pulse
+    /// needs, so every pulse would fail however well the run controls.
+    fn band_warning(&self) -> Option<Item> {
+        let spec = self.pulse().spec();
+        let best = |c: &ClassicalControl| best_in_band(&spec, self.fs_hz, c, self.standard);
+        let control = self.control();
+        let now = best(&control)?;
+        if now.overall_pass {
+            return None;
+        }
+        // The nearest wider setting that leaves the pulse whole.
+        let lo = self.band_hz.0.min(self.sysid_band_hz.0);
+        let fix = [1usize, 2, 4, 8]
+            .into_iter()
+            .map(|k| k * control.sysid.nfft)
+            .filter(|n| *n as u64 <= NFFT_RANGE.1)
+            .flat_map(|n| [lo, 2.0, 1.0].map(|f| (n, f.min(lo))))
+            .find(|&(n, f)| {
+                let mut c = control.clone();
+                c.sysid.nfft = n;
+                c.sysid.f_lo_hz = f;
+                c.band_lo_hz = f;
+                best(&c).is_some_and(|r| r.overall_pass)
+            });
+        let advice = match fix {
+            Some((n, f)) => format!(
+                "Identify and control from {} Hz in blocks of {n} samples.",
+                num(f)
+            ),
+            None => "Lower the band's low edge, lengthen the identification's blocks, or \
+                     shorten the pulse."
+                .to_owned(),
+        };
+        let v = &now.velocity_change;
+        let e = &now.amplitude_envelope;
+        Some(Item::field(
+            "pulse_outside_band",
+            "control.band_hz",
+            format!(
+                "A {} ms pulse has slow content this band leaves out ({} Hz up, lines {} Hz \
+                 apart). At best its velocity change would be {}% off (tolerance {}%) and its \
+                 shape {}% of the peak off (tolerance {}%), so its pulses would fail. {advice}",
+                num(self.duration_ms),
+                num(round(self.band_hz.0.max(self.sysid_band_hz.0), 2)),
+                num(round(self.fs_hz / control.sysid.nfft as f64, 2)),
+                num(round(100.0 * v.error_frac.abs(), 0)),
+                num(round(100.0 * v.tol_frac, 0)),
+                num(round(100.0 * e.worst_deviation_frac_of_peak, 0)),
+                num(round(100.0 * e.tol_frac_of_peak, 0)),
+            ),
+        ))
     }
 
     /// Advice, never a refusal: each spacing set (the time between pulses, the

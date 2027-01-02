@@ -185,6 +185,14 @@ describe('the panels', () => {
 		expect(render(FinderHere, { props: { finder: finder(null) } }).body).not.toContain('mf-simulator-only');
 	});
 
+	it('say it above every section of the setup, not in the summary, which folds itself in a narrow window', () => {
+		const screen = readFileSync(new URL('./ModelFinderScreen.svelte', import.meta.url), 'utf-8');
+		const part = (name: string) => screen.match(new RegExp(`\\{#snippet ${name}\\([^]*?\\{/snippet\\}`))?.[0] ?? '';
+		expect(part('files')).toContain('<FinderHere');
+		expect(part('summary')).toContain('<FinderSummary');
+		expect(readFileSync(new URL('./FinderSummary.svelte', import.meta.url), 'utf-8')).not.toContain('FinderHere');
+	});
+
 	it('say how many warnings a complete setup leaves to read and on which step, and that it checks clean only with none', () => {
 		const at = (counts: Record<string, { errors: number; warnings: number }>) => {
 			const none = Object.fromEntries(['channels', 'article', 'tests', 'levels', 'record'].map((id) => [id, { errors: 0, warnings: 0 }]));

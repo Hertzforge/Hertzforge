@@ -9,20 +9,27 @@
 	 * draft with the revision it started from; if the service's table moved meanwhile, the change
 	 * is shown and nothing is sent until the operator chooses. The File menu saves the table, and
 	 * opens one in place of the draft.
+	 *
+	 * Inputs and outputs are on tabs of their own, each with the columns that apply to it and a mark
+	 * for the errors and warnings on it. It is one table all the same: the tabs choose what is shown,
+	 * and every channel keeps its number.
 	 */
+	import SideScroll from './SideScroll.svelte';
 	import type { ChannelRole } from '$lib/protocol/types';
 	import { confirmFirst } from '$lib/project/files';
 	import { NO_SELECTION, isSelected, pick, pickHow, reach, step, within, type RowSelection } from '$lib/tables/selection';
 	import TableFileMenu from '$lib/tables/TableFileMenu.svelte';
 	import { pathName, type FileResult } from '$lib/tables/tableFiles';
+	import ChannelTabs, { type ChannelTab } from './ChannelTabs.svelte';
 	import Findings from './Findings.svelte';
 	import RestoredTable from './RestoredTable.svelte';
 	import TableHome from './TableHome.svelte';
 	import ProjectGrid from './ProjectGrid.svelte';
 	import { simulation } from '$lib/app/simulation.svelte';
 	import NumberField from './NumberField.svelte';
+	import RowArrow from '$lib/shell/pane/RowArrow.svelte';
 	import type { AcquireState } from './store.svelte';
-	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, type RowCell, type RowEdit, type RowFinding } from './table';
+	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, tabRows, type RowCell, type RowEdit, type RowFinding } from './table';
 
 	interface Props {
 		acq: AcquireState;
@@ -42,10 +49,31 @@
 		!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to apply the table.' : locked ? 'The table is locked while a run is live.' : acq.tableChange ? 'The service has a newer table; choose what to keep first.' : null
 	);
 	const unbound = $derived(onHardware && sized.some((s) => s.status === 'unbound' && s.row.enabled));
-	const onCount = $derived(sized.filter((s) => s.row.enabled).length);
-	const missingCount = $derived(sized.filter((s) => s.status === 'missing').length);
+
+	let tab = $state<ChannelTab>('inputs');
+	const outputs = $derived(tab === 'outputs');
+	/** The positions in the table of the rows on the tab. */
+	const shown = $derived(tabRows(sized, tab));
+	/** A row whose direction nothing fixes (the simulator's) can be made an input or a drive. */
+	const withRole = $derived(!outputs || shown.some((i) => rolesFor(sized[i].direction).length > 1));
+	const columns = $derived(8 + (withRole ? 1 : 0) + (outputs ? 0 : 1));
+	const onCount = $derived(shown.filter((i) => sized[i].row.enabled).length);
+	const missingCount = $derived(shown.filter((i) => sized[i].status === 'missing').length);
+	/** A tab's number of rows, and the errors and warnings on them. */
+	function side(id: ChannelTab) {
+		const rows = tabRows(sized, id).map((i) => sized[i]);
+		const found = rows.flatMap((s) => (s.virtual ? [] : (findings.rows.get(s.row.index) ?? [])));
+		return { rows: rows.length, errors: found.filter((f) => f.level === 'error').length, warnings: found.filter((f) => f.level === 'warning').length };
+	}
+
+	function show(next: ChannelTab) {
+		if (next === tab) return;
+		tab = next;
+		clearSelection();
+	}
 
 	let open = $state<Record<number, boolean>>({});
+	/** The rows selected, as positions on the tab. */
 	let sel = $state<RowSelection>(NO_SELECTION);
 	let skippedNote = $state<string | null>(null);
 	let fileResults = $state<FileResult[]>([]);
@@ -75,8 +103,8 @@
 
 	// rows taken away or a table opened in place: the selection keeps only rows still there
 	$effect(() => {
-		const count = sized.length;
-		if (sel.rows.some((r) => r >= count) || (sel.focus ?? -1) >= count) sel = within(sel, count);
+		const rows = shown.length;
+		if (sel.rows.some((r) => r >= rows) || (sel.focus ?? -1) >= rows) sel = within(sel, rows);
 	});
 
 	function cellFindings(index: number, cell: RowCell): RowFinding[] {
@@ -89,15 +117,20 @@
 	const warns = (index: number, cell: RowCell) => cellFindings(index, cell).filter((f) => f.level === 'warning').map((f) => f.message);
 	const marked = (index: number, cell: RowCell) => cellFindings(index, cell).some((f) => f.level === 'error');
 
-	/** An edit at row `at`: to every selected row when `at` is one of two or more selected, else to `at`. */
+	/** An edit at row `at` of the table: to every selected row when it is one of two or more selected, else to it. */
 	function edit(at: number, e: RowEdit) {
-		const rows = reach(sel, at);
+		const rows = reach(sel, shown.indexOf(at)).map((p) => shown[p]);
 		const { skipped } = acq.editRows(rows, e);
+		// a row made a drive, or an input again, is now on the other tab
+		if (e.field === 'role' && (e.value === 'drive') !== outputs) {
+			sel = NO_SELECTION;
+			tab = e.value === 'drive' ? 'outputs' : 'inputs';
+		}
 		skippedNote = skipped ? `${skipped} of ${rows.length} rows ${skipped === 1 ? 'does' : 'do'} not take that: an output has no IEPE or abort limits, and an input is never a drive.` : null;
 	}
 
 	function setAll(on: boolean) {
-		if (sel.rows.length) acq.editRows(sel.rows, { field: 'enabled', value: on });
+		if (sel.rows.length) acq.editRows(sel.rows.map((p) => shown[p]), { field: 'enabled', value: on });
 	}
 
 	function clearSelection() {
@@ -113,7 +146,7 @@
 	function onNumberKey(e: KeyboardEvent, at: number) {
 		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
 		e.preventDefault();
-		sel = step({ ...sel, focus: sel.focus ?? at }, e.key === 'ArrowDown' ? 1 : -1, e.shiftKey, sized.length);
+		sel = step({ ...sel, focus: sel.focus ?? at }, e.key === 'ArrowDown' ? 1 : -1, e.shiftKey, shown.length);
 		if (sel.focus !== null) numberButtons[sel.focus]?.focus();
 	}
 
@@ -228,18 +261,20 @@
 		{#each UNITS as u (u)}<option value={u}></option>{/each}
 	</datalist>
 
+	<ChannelTabs {tab} sides={{ inputs: side('inputs'), outputs: side('outputs') }} controls="channel-tab-rows" id="channel-tab" onchange={show} />
+
 	<!-- Escape anywhere in the table clears the selection -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="aq-scroll" role="group" aria-label="Channel table" onkeydown={onTableKey}>
+	<div id="channel-tab-rows" role="tabpanel" aria-labelledby="channel-tab-{tab}">
+	<SideScroll label="Channel table" onkeydown={onTableKey}>
 		<table class="aq-table" data-testid="channel-table">
 			<thead>
 				<tr>
 					<th class="c-idx">#</th>
 					<th class="c-on">On</th>
 					<th>Description</th>
-					<th>Role</th>
+					{#if withRole}<th>Role</th>{/if}
 					<th>Physical Channel</th>
-					<th>IEPE</th>
+					{#if !outputs}<th>IEPE</th>{/if}
 					<th>Units</th>
 					<th class="num">Sensitivity</th>
 					<th class="num">Range</th>
@@ -247,25 +282,25 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each sized as s, i (i)}
+				{#each shown as i, p (i)}
+					{@const s = sized[i]}
 					{@const row = s.row}
 					{@const rf = s.virtual ? [] : (findings.rows.get(row.index) ?? [])}
 					{@const nErr = rf.filter((f) => f.level === 'error').length}
-					{@const drive = row.role === 'drive'}
-					{@const picked = isSelected(sel, i)}
+					{@const picked = isSelected(sel, p)}
 					{@const roles = rolesFor(s.direction)}
 					<tr class:disabled={!row.enabled} class:picked data-testid="channel-row-{i}" data-status={s.status}>
 						<td class="c-idx">
 							<button
-								bind:this={numberButtons[i]}
+								bind:this={numberButtons[p]}
 								class="pick num"
 								class:on={picked}
 								aria-pressed={picked}
 								aria-label="Select channel {row.index}"
 								title="Select. Shift selects a run; Cmd or Ctrl adds or takes away one."
 								data-testid="channel-pick-{i}"
-								onclick={(e) => onNumberClick(e, i)}
-								onkeydown={(e) => onNumberKey(e, i)}
+								onclick={(e) => onNumberClick(e, p)}
+								onkeydown={(e) => onNumberKey(e, p)}
 							>
 								{#if picked}<svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true"><path d="M2.5 6.2l2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{/if}
 								{Number.isFinite(row.index) ? row.index : '?'}
@@ -282,12 +317,14 @@
 							<input class="field desc" aria-label="Channel {row.index} description" value={row.description} disabled={locked} oninput={(e) => edit(i, { field: 'description', value: e.currentTarget.value })} />
 							{#if row.node !== null && row.node !== undefined && row.direction}<span class="aq-muted aq-small" data-testid="channel-place-{i}">Node {row.node}, {row.direction}</span>{/if}
 						</td>
+						{#if withRole}
 						<td>
 							<select class="field role" aria-label="Channel {row.index} role" data-testid="channel-role-{i}" value={row.role} disabled={locked || roles.length < 2} aria-invalid={marked(row.index, 'role')} onchange={(e) => edit(i, { field: 'role', value: e.currentTarget.value as ChannelRole })}>
 								{#each roles as r (r)}<option value={r}>{ROLE_WORDS[r]}</option>{/each}
 								{#if !roles.includes(row.role)}<option value={row.role}>{ROLE_WORDS[row.role]}</option>{/if}
 							</select>
 						</td>
+						{/if}
 						<td>
 							<div class="phys-cell">
 								{#if !onHardware}
@@ -313,13 +350,15 @@
 								{/if}
 							</div>
 						</td>
+						{#if !outputs}
 						<td>
-							<label class="aq-switch" title={drive ? 'An output has no IEPE.' : 'IEPE drives a constant current into the input. Leave it off for an input wired to a voltage source.'}>
-								<input type="checkbox" role="switch" aria-checked={row.interface === 'iepe'} data-testid="channel-iepe-{i}" aria-label="Channel {row.index} IEPE" checked={row.interface === 'iepe'} disabled={locked || drive} onchange={(e) => edit(i, { field: 'iepe', value: e.currentTarget.checked })} />
+							<label class="aq-switch" title={'IEPE drives a constant current into the input. Leave it off for an input wired to a voltage source.'}>
+								<input type="checkbox" role="switch" aria-checked={row.interface === 'iepe'} data-testid="channel-iepe-{i}" aria-label="Channel {row.index} IEPE" checked={row.interface === 'iepe'} disabled={locked} onchange={(e) => edit(i, { field: 'iepe', value: e.currentTarget.checked })} />
 								<span class="track" aria-hidden="true"><span class="thumb"></span></span>
 								<span class="word">{row.interface === 'iepe' ? 'On' : 'Off'}</span>
 							</label>
 						</td>
+						{/if}
 						<td>
 							<input class="field units" list="aq-units" aria-label="Channel {row.index} units" value={row.units} disabled={locked} oninput={(e) => edit(i, { field: 'units', value: e.currentTarget.value })} />
 						</td>
@@ -337,9 +376,7 @@
 										<span class="num">{nErr}</span><span class="visually-hidden">errors</span>
 									</span>
 								{/if}
-								<button class="aq-icon-btn" aria-expanded={!!open[i]} aria-label="More for channel {row.index}: number, polarity, control group, abort limits" data-testid="channel-more-{i}" onclick={() => (open[i] = !open[i])}>
-									<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" style:transform={open[i] ? 'rotate(90deg)' : ''}><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-								</button>
+								<RowArrow open={!!open[i]} row={row.index} holds={outputs ? 'number, polarity' : 'number, polarity, control group, abort limits'} onclick={() => (open[i] = !open[i])} testid="channel-more-{i}" />
 								{#if !s.virtual && (s.status !== 'present' || !onHardware)}
 									<button class="aq-icon-btn" aria-label="Remove channel {row.index}" data-testid="channel-remove-{i}" disabled={locked} onclick={() => remove(i)}>
 										<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -349,11 +386,11 @@
 						</td>
 					</tr>
 					{#if rf.length}
-						<tr class="aq-findrow"><td colspan="10"><Findings items={rf} testid="channel-findings-{i}" /></td></tr>
+						<tr class="aq-findrow"><td colspan={columns}><Findings items={rf} testid="channel-findings-{i}" /></td></tr>
 					{/if}
 					{#if open[i]}
 						<tr class="aq-detail">
-							<td colspan="10">
+							<td colspan={columns}>
 								<div class="detail">
 									<NumberField id="ch-{i}-index" label="Channel number" integer value={row.index} onchange={(v) => edit(i, { field: 'index', value: v ?? NaN })} errors={[...need(row.index), ...errs(row.index, 'index')]} disabled={locked} />
 									<div class="pol">
@@ -364,23 +401,26 @@
 											{/each}
 										</div>
 									</div>
+									{#if !outputs}
 									<NumberField id="ch-{i}-group" label="Control group" integer nullable="None" fallback={0} value={row.control_group} onchange={(v) => edit(i, { field: 'control_group', value: v })} errors={errs(row.index, 'control_group')} disabled={locked} />
-									<NumberField id="ch-{i}-ab-g" label="Abort, acceleration" unit="g" nullable="None" fallback={50} value={row.abort.accel_g} onchange={(v) => edit(i, { field: 'abort_accel_g', value: v })} disabled={locked || drive} help="Peak; the run aborts at any level." />
-									<NumberField id="ch-{i}-ab-v" label="Abort, velocity" unit="in/s" nullable="None" fallback={50} value={row.abort.velocity_ips} onchange={(v) => edit(i, { field: 'abort_velocity_ips', value: v })} disabled={locked || drive} />
-									<NumberField id="ch-{i}-ab-d" label="Abort, displacement" unit="mil" nullable="None" fallback={500} value={row.abort.displacement_mil} onchange={(v) => edit(i, { field: 'abort_displacement_mil', value: v })} disabled={locked || drive} />
+									<NumberField id="ch-{i}-ab-g" label="Abort, acceleration" unit="g" nullable="None" fallback={50} value={row.abort.accel_g} onchange={(v) => edit(i, { field: 'abort_accel_g', value: v })} disabled={locked} help="Peak; the run aborts at any level." />
+									<NumberField id="ch-{i}-ab-v" label="Abort, velocity" unit="in/s" nullable="None" fallback={50} value={row.abort.velocity_ips} onchange={(v) => edit(i, { field: 'abort_velocity_ips', value: v })} disabled={locked} />
+									<NumberField id="ch-{i}-ab-d" label="Abort, displacement" unit="mil" nullable="None" fallback={500} value={row.abort.displacement_mil} onchange={(v) => edit(i, { field: 'abort_displacement_mil', value: v })} disabled={locked} />
+									{/if}
 								</div>
 							</td>
 						</tr>
 					{/if}
 				{:else}
-					<tr><td colspan="10" class="aq-muted">No channels yet. The table fills from the station once the service lists it.</td></tr>
+					<tr><td colspan={columns} class="aq-muted">{sized.length ? `No ${outputs ? 'output' : 'input'} channels on this station.` : 'No channels yet. The table fills from the station once the service lists it.'}</td></tr>
 				{/each}
 			</tbody>
 		</table>
+	</SideScroll>
 	</div>
-	{#if sized.length}
+	{#if shown.length}
 		<p class="aq-muted aq-small foot num" data-testid="channel-count">
-			{rowsWord(onCount)} on of {sized.length}{#if missingCount}; {rowsWord(missingCount)} on hardware the station does not have{/if}
+			{rowsWord(onCount)} on of {shown.length}{#if missingCount}; {rowsWord(missingCount)} on hardware the station does not have{/if}
 		</p>
 	{/if}
 	{/if}

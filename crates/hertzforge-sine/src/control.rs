@@ -231,6 +231,11 @@ pub struct FeedforwardTable {
     trusted: Vec<bool>,
 }
 
+/// How far from the start frequency a trusted bin may stand in for it, octaves
+/// ([`FeedforwardTable::nearest`]): 12 % either way. Further off, a resonance between the two
+/// makes it another plant.
+const NEAR_OCT: f64 = 1.0 / 6.0;
+
 impl FeedforwardTable {
     /// Build from a sysID pass with the target supplied as a closure (e.g.
     /// `|f| profile.target_accel_g_pk(f)` scaled to the run level). The
@@ -376,6 +381,30 @@ impl FeedforwardTable {
         let (fl, fh) = (self.freqs[lo], self.freqs[hi]);
         let t = (f_hz.ln() - fl.ln()) / (fh.ln() - fl.ln());
         Some(self.ff_db[lo] + t * (self.ff_db[hi] - self.ff_db[lo]))
+    }
+
+    /// The prediction to start from where [`Self::ff_db`] has none: the nearest trusted bin
+    /// below `f_hz` and the nearest above it, each no further than [`NEAR_OCT`], and of the
+    /// two the one that asks for LESS drive, with its frequency. `None` when neither is that
+    /// near. For the first drive only: a run already playing follows `ff_db`, whose gaps mean
+    /// "no prediction".
+    pub fn nearest(&self, f_hz: f64) -> Option<(f64, f64)> {
+        if f_hz.is_nan() || f_hz <= 0.0 {
+            return None;
+        }
+        let split = self.freqs.partition_point(|&g| g <= f_hz);
+        let near = |k: usize| (self.freqs[k] / f_hz).log2().abs() <= NEAR_OCT;
+        let below = (0..split).rev().take_while(|&k| near(k));
+        let above = (split..self.freqs.len()).take_while(|&k| near(k));
+        let trusted = |k: &usize| self.trusted[*k];
+        [
+            below.into_iter().find(trusted),
+            above.into_iter().find(trusted),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|k| (self.freqs[k], self.ff_db[k]))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Shift every trusted bin's prediction by `db` - the NEGATIVE CONTROL for a
@@ -688,6 +717,8 @@ pub struct NotchGovernor {
     smoothed_sens: Vec<Option<f64>>,
     /// Current ceiling on the drive scale (min over channels), `+inf` = none.
     ceiling: f64,
+    /// The channel that ceiling is from; `None` when there is none.
+    holder: Option<usize>,
     /// Whether the most recent [`NotchGovernor::apply`] clamped the request.
     binding: bool,
 }
@@ -705,6 +736,7 @@ impl NotchGovernor {
             cfg,
             smoothed_sens: vec![None; n_channels],
             ceiling: f64::INFINITY,
+            holder: None,
             binding: false,
         })
     }
@@ -727,7 +759,12 @@ impl NotchGovernor {
         }
         let alpha = 1.0 - (-1.0 / self.cfg.smoothing_ticks).exp();
         let mut ceiling = f64::INFINITY;
-        for (ch, sens_slot) in channels.iter().zip(self.smoothed_sens.iter_mut()) {
+        let mut holder = None;
+        for (k, (ch, sens_slot)) in channels
+            .iter()
+            .zip(self.smoothed_sens.iter_mut())
+            .enumerate()
+        {
             // Fresh sensitivity sample: measured ratio above the drive floor,
             // sysID fallback below it. No sample -> no update.
             let sample = if current_drive_scale > self.cfg.drive_floor {
@@ -752,12 +789,14 @@ impl NotchGovernor {
             // limit => no limit on this channel.
             if let Some(s) = *sens_slot {
                 let lim = ch.limit_amp_at_f;
-                if s > 0.0 && lim.is_finite() && lim > 0.0 {
-                    ceiling = ceiling.min(lim / s);
+                if s > 0.0 && lim.is_finite() && lim > 0.0 && lim / s < ceiling {
+                    ceiling = lim / s;
+                    holder = Some(k);
                 }
             }
         }
         self.ceiling = ceiling;
+        self.holder = holder;
         Ok(())
     }
 
@@ -790,6 +829,12 @@ impl NotchGovernor {
     /// The current ceiling on the drive scale (`+inf` = no limit).
     pub fn ceiling(&self) -> f64 {
         self.ceiling
+    }
+
+    /// The channel the ceiling is from, by its place in the channels observed; `None` when no
+    /// channel limits the drive.
+    pub fn holder(&self) -> Option<usize> {
+        self.holder
     }
 
     /// The release ramp the caller must honor when the ceiling stops binding.

@@ -24,6 +24,7 @@ use super::record::{self as rec, Spectra};
 use super::view::{
     Alarm, End, Inputs, LimitLines, LiveChannel, RecordRef, RunView, State, StationRef,
 };
+use crate::history::{History, Level};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
 use crate::record::{outcome, ProblemFn, RecordStatus, RunRecord};
@@ -40,7 +41,7 @@ use hertzforge_random::service::engine::BlockObserver;
 use hertzforge_random::service::held::{BurstEnd, CheckBurst, CHECK_BURST_STEPS_DB};
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::service::report::EventKind;
-use hertzforge_random::service::vrms_words;
+use hertzforge_random::service::{vrms_words, SysidPreview};
 use hertzforge_random::{RandomService, RunMode, RunState, ServiceError, TripKind};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -264,6 +265,8 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 pub enum Cmd {
     Arm {
         ack: Option<Signed>,
+        /// The operator confirmed that the run goes above the test spec.
+        above_spec_confirmed: bool,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -325,6 +328,8 @@ struct Actor {
     /// The table the run armed with.
     table: ChannelTable,
     started: Option<Instant>,
+    /// The operator confirmed that this run goes above the test spec.
+    above_spec_confirmed: bool,
     ended_at: Option<f64>,
     /// The test clock: the station frame at the start and the loop's rate. The
     /// outcome's duration and time at full level are both on it.
@@ -356,12 +361,18 @@ struct Actor {
     /// For the outcome: whether the last loop ran at full level, the spectra kept
     /// at full level and their record, and the time held at full level.
     last_at_full: bool,
+    /// Frames handed to the history.
+    history_end: u64,
     full_kept: Option<(Spectra, u64)>,
     /// The spectra a trip was judged on and their record, for the outcome.
     trip_kept: Option<(Spectra, u64)>,
     full_level_s: Option<f64>,
     /// Lines the trust gate has released so far, as the coherence view last showed.
     released_shown: usize,
+    /// Each limited channel's spectrum on the band's lines, averaged as the controller averages
+    /// the control's, and the drive it answered: for the control error plot.
+    limit_estimates: Vec<(u32, Vec<f64>)>,
+    limit_drive: Vec<f64>,
     /// The stored model the run was given.
     seat: Seat,
     /// The end of a completed run, while the check after it plays.
@@ -441,6 +452,7 @@ pub fn spawn(
             view: initial,
             table: ChannelTable::new(),
             started: None,
+            above_spec_confirmed: false,
             ended_at: None,
             start_frame: None,
             loop_fs_hz: 0.0,
@@ -460,10 +472,13 @@ pub fn spawn(
             last_spectra: None,
             spectra_kept: 0,
             last_at_full: false,
+            history_end: 0,
             full_kept: None,
             trip_kept: None,
             full_level_s: None,
             released_shown: 0,
+            limit_estimates: Vec::new(),
+            limit_drive: Vec::new(),
             seat: Seat::default(),
             after: None,
             end_frame: None,
@@ -562,8 +577,13 @@ impl Actor {
 
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Arm { ack, ctx, reply } => {
-                let r = self.arm_cmd(ack, ctx);
+            Cmd::Arm {
+                ack,
+                above_spec_confirmed,
+                ctx,
+                reply,
+            } => {
+                let r = self.arm_cmd(ack, above_spec_confirmed, ctx);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -605,7 +625,12 @@ impl Actor {
 
     // ---- arm and start -------------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(
+        &mut self,
+        ack: Option<Signed>,
+        above_spec_confirmed: bool,
+        ctx: ArmContext,
+    ) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -617,7 +642,27 @@ impl Actor {
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
             ));
         }
+        if above_spec_confirmed {
+            self.confirm_above_spec(&ctx.by);
+        }
         self.arm(ack, ctx)
+    }
+
+    /// The operator confirmed that this run goes above the test spec: logged, and
+    /// asked for once a run.
+    fn confirm_above_spec(&mut self, by: &str) {
+        let Some(above) = self.plan.config.above_spec() else {
+            return;
+        };
+        if self.above_spec_confirmed {
+            return;
+        }
+        self.above_spec_confirmed = true;
+        self.shared.add_log_data(
+            "note",
+            format!("confirmed by {by}: {}", above.message()),
+            Some(json!({"by": by, "above_spec": above.to_json()})),
+        );
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
@@ -713,6 +758,13 @@ impl Actor {
         if !report.errors.is_empty() {
             return Err(config_invalid(&report));
         }
+        if let Some(above) = cfg.above_spec().filter(|_| !self.above_spec_confirmed) {
+            return Err(refuse(
+                "above_spec_unconfirmed",
+                format!("{} Confirm it to arm.", above.message()),
+            )
+            .with_detail(json!({"above_spec": above.to_json()})));
+        }
         let built = cfg.build(&ctx.table)?;
         // The controller is given the operator's table as it stands: it finds each
         // input's place in the acquired frame without counting drive rows.
@@ -721,7 +773,7 @@ impl Actor {
         let hardware = station.station.is_hardware();
         let lock = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &station.provenance.station_label,
@@ -1018,19 +1070,27 @@ impl Actor {
 
     fn identify(&mut self) {
         let segments = self.plan.config.control.pretest_averages.max(1) as usize;
-        // The band's coherence as it is measured, on the coherence plot, so a person
-        // reads the identification while it runs (Kevin, 2026-12-12).
+        // The drive, the inputs and the response so far as they are measured, on the run's
+        // own plots, so a person reads the identification while it runs. The view is this
+        // thread's own; the sink holds it while the identification plays.
+        let shown = Arc::new(Mutex::new((self.view.clone(), 0u64)));
         let sink: hertzforge_random::service::SysidPreviewSink = {
             let shared = self.shared.clone();
-            let base = self.view.clone();
+            let shown = shown.clone();
             let t0 = self.started;
-            Box::new(move |coh: &[f64]| {
-                let mut view = base.clone();
-                view.coherence = Some(Arc::new(coh.to_vec()));
+            let inputs: Vec<u32> = self.view.channels.iter().map(|c| c.index).collect();
+            let band = self
+                .svc
+                .as_ref()
+                .map_or((0, 0), |s| s.loop_config().band_bins());
+            Box::new(move |p: SysidPreview<'_>| {
+                let Ok(mut held) = shown.lock() else { return };
+                let (view, end) = &mut *held;
+                show_identification(view, end, p, &inputs, band);
                 if let Some(t) = t0 {
                     view.elapsed_s = Some(t.elapsed().as_secs_f64());
                 }
-                shared.publish(view);
+                shared.publish(view.clone());
             })
         };
         let Some(svc) = self.svc.as_mut() else {
@@ -1040,6 +1100,18 @@ impl Actor {
         svc.set_sysid_preview(sink);
         let r = svc.run_sysid(segments);
         svc.clear_sysid_preview();
+        // What was shown stays: a run that ends here keeps its plots, and the loop's
+        // history follows on from the identification's.
+        if let Ok(held) = shown.lock() {
+            let (view, end) = &*held;
+            self.view.drive_psd = view.drive_psd.clone();
+            self.view.drive_rms_v = view.drive_rms_v;
+            self.view.inputs = view.inputs.clone();
+            self.view.history = view.history.clone();
+            self.view.frf = view.frf.clone();
+            self.view.coherence = view.coherence.clone();
+            self.history_end = *end;
+        }
         let tripped = svc.state() == RunState::Aborted;
         self.forward_log_now();
         match r {
@@ -1127,6 +1199,7 @@ impl Actor {
             let curve = svc.coherence_curve();
             self.view.coherence =
                 (curve.len() >= hi && lo < hi).then(|| Arc::new(curve[lo..hi].to_vec()));
+            self.view.frf = identified_frf(svc, (lo, hi)).map(Arc::new);
             if let Some(r) = self.record.as_ref() {
                 let held = self.seat.content_hash().filter(|_| svc.model_held());
                 for (name, d, arrays) in rec::identification_results(
@@ -1161,6 +1234,7 @@ impl Actor {
         let state = svc.state();
         self.forward_log_now();
         self.prerun_checks();
+        self.review_identification();
         match gate {
             Err(e) => self.after_error(&e.to_string(), "the coherence gate failed"),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -1509,6 +1583,23 @@ impl Actor {
         }
     }
 
+    /// The identification's review: into the state, and into the log (so the record) whole.
+    fn review_identification(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let Some(found) = svc.sysid_review() else {
+            return;
+        };
+        let limited: Vec<u32> = self.view.limits.iter().map(|l| l.channel).collect();
+        let review = super::review::review(&found, &self.view.channels, &limited, svc.model_held());
+        let shown = review.to_json();
+        self.shared.add_log_data(
+            "note",
+            format!("identification review: {}", review.summary()),
+            Some(json!({"action": "identification_review", "review": shown})),
+        );
+        self.view.review = Some(Arc::new(shown));
+    }
+
     /// The pre-run checks, once the identification is done: into the state beside
     /// the arm's verdict, and into the log (so the record) whole.
     fn prerun_checks(&mut self) {
@@ -1835,6 +1926,13 @@ impl Actor {
             .filter(|c| c.enabled && c.role != ChannelRole::Drive)
             .map(|c| c.index)
             .collect();
+        if let (false, Some((samples, n_ch, fs))) = (ramp, segment) {
+            let h = self.view.history.get_or_insert_with(|| {
+                self.history_end = 0;
+                History::new(fs, inputs.clone(), Level::Density)
+            });
+            h.follow(&mut self.history_end, samples, n_ch);
+        }
         // Every input's PSD on the band's lines and its samples, kept for the
         // screens that plot them (schema/PROTOCOL.md, "Live Data Subscriptions").
         let mut data = Inputs {
@@ -1910,6 +2008,15 @@ impl Actor {
             drive: drive_row.zip(rep.final_drive_psd.as_ref().map(|d| band(&d.psd))),
         });
         if !ramp {
+            self.view.limit_holds = limit_holds(
+                &mut self.limit_estimates,
+                &mut self.limit_drive,
+                &self.view,
+                &data,
+                svc.limit_holds().get(lo..hi).unwrap_or(&[]),
+                svc.last_fold(),
+                df,
+            );
             self.view.inputs = Some(Arc::new(data));
         }
         let mut alarms = Vec::new();
@@ -2546,6 +2653,72 @@ fn law_fault_trip(svc: &RandomService) -> Option<hertzforge_random::TripRecord> 
         .cloned()
 }
 
+/// Put what the identification just played or found into `view`: its drive and samples,
+/// kept in the run's history of `end` frames, or its response and coherence so far.
+fn show_identification(
+    view: &mut RunView,
+    end: &mut u64,
+    p: SysidPreview<'_>,
+    inputs: &[u32],
+    (lo, hi): (usize, usize),
+) {
+    match p {
+        SysidPreview::Segment {
+            drive_psd,
+            drive_vrms,
+            samples,
+            n_ch,
+            fs_hz,
+        } => {
+            view.drive_psd = drive_psd.get(lo..hi).map(|d| Arc::new(d.to_vec()));
+            view.drive_rms_v = Some(drive_vrms);
+            if n_ch != inputs.len() || n_ch == 0 {
+                return;
+            }
+            let samples: Vec<f32> = samples.iter().map(|x| *x as f32).collect();
+            view.history
+                .get_or_insert_with(|| History::new(fs_hz, inputs.to_vec(), Level::Density))
+                .follow(end, &samples, n_ch);
+            view.inputs = Some(Arc::new(Inputs {
+                psd: vec![None; n_ch],
+                time: (0..n_ch)
+                    .map(|slot| samples.iter().skip(slot).step_by(n_ch).copied().collect())
+                    .collect(),
+                fs_hz,
+            }));
+        }
+        SysidPreview::Estimate { gain, coherence } => {
+            view.frf = Some(Arc::new(vec![("Control".into(), gain.to_vec())]));
+            view.coherence = Some(Arc::new(coherence.to_vec()));
+        }
+    }
+}
+
+/// The identified response on the band's lines: the controls as the loop composites
+/// them, then each of several on its own.
+fn identified_frf(
+    svc: &RandomService,
+    (lo, hi): (usize, usize),
+) -> Option<Vec<(String, Vec<f64>)>> {
+    let h = svc.frf_complex().get(lo..hi)?;
+    let mut all = vec![(
+        "Control".to_owned(),
+        h.iter().map(|(re, im)| re.hypot(*im)).collect(),
+    )];
+    let controls = svc.config().control.indices();
+    if controls.len() > 1 {
+        for c in controls {
+            if let Some(g) = svc.channel_gain(c).and_then(|g| g.get(lo..hi)) {
+                all.push((
+                    format!("Channel {c}"),
+                    g.iter().map(|g| g.max(0.0).sqrt()).collect(),
+                ));
+            }
+        }
+    }
+    Some(all)
+}
+
 fn driving_phase(svc: &RandomService) -> &'static str {
     let arrived = (svc.schedule_level_db() - svc.commanded_level_db()).abs() < 0.05;
     match svc.state() {
@@ -2734,6 +2907,76 @@ fn trip_facts(t: &hertzforge_random::TripRecord, during_sysid: bool) -> (Value, 
         m.insert("at_loop".into(), Value::from(t.at_loop));
     }
     (facts, message)
+}
+
+/// Where a limit held the last loop's drive (`held`, the channel on each of the band's lines)
+/// and that channel's response against its ceiling, after folding this loop's `data` into the
+/// limited channels' `estimates` as the controller folds the control: brought to the drive in
+/// force, then with its own weight (`fold`, the measurement's factor and the weight). Read from
+/// one loop alone, a limit's error would scatter several times as widely as the control's beside
+/// it on the same plot.
+fn limit_holds(
+    estimates: &mut Vec<(u32, Vec<f64>)>,
+    drive_was: &mut Vec<f64>,
+    v: &super::view::RunView,
+    data: &Inputs,
+    held: &[Option<u32>],
+    fold: (f64, f64),
+    df: f64,
+) -> Option<Arc<crate::views::LimitHolds>> {
+    let lines = v.lines.as_deref()?;
+    let drive = v.drive_psd.as_deref()?;
+    let n = lines.freqs.len();
+    if v.limits.is_empty() || held.len() != n || drive.len() != n {
+        return None;
+    }
+    let (factor, weight) = fold;
+    for l in v.limits.iter() {
+        let now = v
+            .channels
+            .iter()
+            .position(|c| c.index == l.channel)
+            .and_then(|i| data.psd.get(i)?.as_ref())
+            .filter(|p| p.len() == n);
+        let Some(now) = now else { continue };
+        match estimates.iter_mut().find(|(c, _)| *c == l.channel) {
+            Some((_, est)) if est.len() == n && drive_was.len() == n => {
+                for k in 0..n {
+                    let moved = if drive_was[k] > 0.0 {
+                        drive[k] / drive_was[k]
+                    } else {
+                        1.0
+                    };
+                    est[k] = est[k] * moved + weight * (now[k] * factor - est[k] * moved);
+                }
+            }
+            Some((_, est)) => *est = now.iter().map(|p| p * factor).collect(),
+            None => estimates.push((l.channel, now.iter().map(|p| p * factor).collect())),
+        }
+    }
+    drive_was.clear();
+    drive_was.extend_from_slice(drive);
+    let error_db = (0..n)
+        .map(|k| {
+            let limit = v.limits.iter().find(|l| Some(l.channel) == held[k]);
+            let ceiling = limit.and_then(|l| {
+                let at = ((lines.freqs[k] - l.freqs.first()?) / df).round();
+                (at >= 0.0).then(|| l.ceiling.get(at as usize).copied())?
+            });
+            let response = estimates
+                .iter()
+                .find(|(c, _)| Some(*c) == held[k])
+                .and_then(|(_, e)| e.get(k).copied());
+            match (response, ceiling) {
+                (Some(r), Some(c)) if r > 0.0 && c > 0.0 => 10.0 * (r / c).log10(),
+                _ => f64::NAN,
+            }
+        })
+        .collect();
+    Some(Arc::new(crate::views::LimitHolds {
+        channel: held.to_vec(),
+        error_db,
+    }))
 }
 
 /// Each limited channel's ceiling on the band's lines of `loop_cfg`, on the lines

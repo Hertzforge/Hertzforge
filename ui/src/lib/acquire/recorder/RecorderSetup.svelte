@@ -8,6 +8,7 @@
 	 */
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { AVERAGING_CHOICES, BLOCK_CHOICES, DECIMATION_CHOICES, MODE_CHOICES, recorderRows, WINDOW_CHOICES } from './recorderSetup';
 	import type { RecorderStore } from './recorderStore.svelte';
 
@@ -44,7 +45,7 @@
 		<section class="aq-panel" aria-labelledby="rs-rate" data-testid="recorder-rate">
 			<div class="aq-head"><h2 id="rs-rate">Rate</h2><span class="aq-sub">Every recorded row, at the rate the station runs at.</span></div>
 			<div class="aq-fields">
-				<NumberField id="rs-fs" label="Rate asked of the station" unit="Hz" step={100} min={1000} max={204800} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="recorder-fs" help={ratesHelp} />
+				<SampleRateField id="rs-fs" label="Rate asked of the station" unit="Hz" step={100} min={1000} max={204800} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="recorder-fs" help={ratesHelp} />
 			</div>
 		</section>
 

@@ -5,9 +5,98 @@ reference spectrum. The controller measures how the test article answers, climbs
 levels, and corrects the drive once a control loop. The reference, the alarm and abort bands, the
 levels, the drive ceiling and every abort are the test's own.
 
-This guide covers starting a Random test from a stored model. The configuration, the run and its
+This guide covers system identification and its review, what the drive ceiling bounds, and starting a
+Random test from a stored model. The configuration, the run and its
 messages are in `schema/PROTOCOL.md` ("Random Test Configuration", "Running a Random Test" and
 "Random Stored Models").
+
+## System Identification and Its Review
+
+The run plays noise under full level and measures how each control and response channel answers the
+drive. The **System ID** page, a tab of its own under the plots, shows it as it plays: the response
+from drive to control and its coherence, the drive, the time history and the spectrogram. The window
+turns to the page as identification starts and as the run holds for review, and to the page it was on
+before as the test starts. A tab picked in between stays until the next of those moments. A run that
+faults or is stopped in identification leaves the page up. A page in a window of its own never turns.
+A layout saved without the page gets it after its own pages.
+
+When identification is done, the page's **Identification Review** says what it predicts of the test at
+full level. The line on top counts every channel by its result. Under it is the drive the test should
+need beside its ceiling, then two tables: **Controls and Limits**, with problems first, and **All
+Channels**, in channel order.
+
+| Result | What It Means |
+|---|---|
+| Dead | The channel read nothing, or noise with no trace of the drive |
+| Abort | The run is predicted to abort on this channel |
+| Alarm | A control is predicted outside its alarm band, or a channel may reach its abort limit or its input range |
+| Check | More than a tenth of a control's lines, or the whole channel, cannot be predicted, or its noise is larger than its response |
+| Limiting | The channel's limit is predicted to hold the drive down |
+| OK | A control with nothing wrong |
+
+A response channel with nothing wrong has no result. The worst result applies, and Notes gives every
+reason. Signal to noise is the response the drive explains over the rest of the channel's signal, over
+the band, at the identification's level.
+
+The prediction takes the test article to respond in proportion to the drive and the noise to stay as it
+was. An article that softens or rattles at level answers otherwise, so read it as a check of the
+gauges and the setup rather than as the test's result. Lines with little coherence are counted and not
+judged. Where the review has a dash, the number cannot be said. The review is kept in the run's log.
+
+It changes nothing in the run. The coherence gate, the pre-run checks and every abort act as they do
+without it, and Proceed is the operator's.
+
+## Levels
+
+A new setup's schedule has the levels -12, -9, -6, -3 and 0 dB, the last held for the full level
+time. **Default Levels** in Configure sets another list for new setups on that computer, in every
+test type; steps of 1 or 1.5 dB are as good as 3. A setup already made, saved or opened
+keeps its own levels, and **Use Default Levels** under its schedule replaces them.
+
+A level may go above 0 dB, up to +12. It is striped and named "Above Test Spec" in the schedule and
+on the run screen, and the schedule says what it comes to in g RMS and asks whether a minus sign is
+missing. Arm then asks once for a confirmation, which the run's log keeps, and the report says that
+the run was set to go above its test spec and when it did. The drive ceiling, the envelope and every
+abort work as at any other level.
+
+## Scaling the Test Spec
+
+**Scale the Test Spec**, under the profile, runs the whole profile higher or lower: by a multiplier
+on the g RMS (2x is +6 dB) or on the PSD (2x is +3 dB), or by dB. The panel shows the g RMS and each
+breakpoint before and after. The breakpoints stay as they were entered, so the original is kept in
+the setup; the run controls to the scaled profile, its alarm and abort bands move with it, and the
+run screen and the report say what was applied. The levels are from the scaled profile.
+
+Response limits, the drive limits and the channels' aborts do not scale: a test run at 2x may reach
+one that the original did not. The identification's review shows it before the run.
+
+A scale over the original is marked and confirmed as a level above 0 dB is. One under it is only
+stated.
+
+## What a Level Change Does
+
+The drive walks to the new level over the level ramp, and the loop goes on correcting from there.
+What it had taken off the drive at the old level, up to 6 dB, stays off: an article louder than its
+identification said is not driven over each new level again. What it had added starts over from the
+identification, so an article quieter than identified comes up under the level by that much and is
+brought up within a few loops.
+
+A response is read against the level it answers. A USB card plays the drive about a second after it
+is written, so the first loop after a ramp hears mostly the ramp. On the simulator, holding 1.1 s of
+drive, a 12 dB step over a 3 s ramp is on average within 0.2 dB of the level from the second loop after the
+ramp.
+
+The loop holds the mean drive, not the mean response, while it corrects the shape of the spectrum. On
+an article whose resonances have moved 2 % since the identification that shifts the overall level by
+less than 0.25 dB for a few loops.
+
+**A limit only lowers the level.** Where a response limit holds the drive down on some lines, the
+control's g RMS falls by what those lines lose. The loop steers the other lines to their own target and
+does not raise them to make up the overall level, and the low side of the envelope is lowered on the
+lines that are held. Lines with too little coherence to steer are left out of the level the same way. On
+the simulator, with three quarters of the band held 11 dB down, the other lines stay within 0.1 dB of
+their target. `ratio` steers line by line and has no overall level to make up; a law file does as it is
+written.
 
 ## What the Drive Ceiling Bounds
 
@@ -20,6 +109,17 @@ nothing is played between them, so a change without a ramp is covered too.
 clip, when it is set, holds them at that many times the drive's own rms, before the level ramp, and so
 moves with the level. Set the ceiling with room for the peaks: an output's own range is the only bound
 on them in volts.
+
+## The Control Error Plot
+
+**Control Error**, in **+ Plot** beside **Control and Reference**, draws how far the control is from
+its target on each line, in dB. The target is flat at 0 dB, with the alarm and abort lines about it,
+so a profile with steep slopes reads as easily as a flat one.
+
+Where a response limit holds the drive down, the control is under its reference on purpose. There the
+limited channel takes the control's place on the plot: the line drawn is that channel's own distance
+from its limit, dash-dot-dot, and the stretch is shaded and labeled **Ch 3 Limit Active**. The Control and
+Reference plot still shows the control under its reference on those lines.
 
 ## Starting From a Stored Model
 

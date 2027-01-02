@@ -9,6 +9,7 @@
 
 use super::preview::{self, Synthesis};
 use crate::protocol::{num, ErrorCode, MethodError};
+use crate::pulse::spec_scale::{self, AboveSpec, AppliedScale, Scale, Spec};
 use crate::shock::config::{field_words, param_problem, Obj};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -94,6 +95,14 @@ impl WireTarget {
                 "kind": "breakpoints",
                 "points": points.iter().map(|(f, g)| json!([num(*f), num(*g)])).collect::<Vec<_>>(),
             }),
+        }
+    }
+
+    /// The target's highest acceleration, g.
+    pub fn peak_g(&self) -> f64 {
+        match self {
+            WireTarget::Flat { accel_g } => *accel_g,
+            WireTarget::Breakpoints { points } => points.iter().fold(0.0, |m, p| p.1.max(m)),
         }
     }
 
@@ -312,6 +321,25 @@ pub struct WireSynthesis {
 }
 
 impl WireSynthesis {
+    /// The same synthesis at `factor` times the acceleration: the target, and the
+    /// component table it starts from, since an SRS goes with its pulse.
+    fn times(mut self, factor: f64) -> WireSynthesis {
+        match &mut self.target {
+            WireTarget::Flat { accel_g } => *accel_g *= factor,
+            WireTarget::Breakpoints { points } => points.iter_mut().for_each(|p| p.1 *= factor),
+        }
+        match &mut self.components {
+            None => {}
+            Some(WireComponents::Wavsyn(rows)) => {
+                rows.iter_mut().for_each(|c| c.amplitude_g *= factor);
+            }
+            Some(WireComponents::Seds(rows)) => {
+                rows.iter_mut().for_each(|c| c.amplitude_g *= factor);
+            }
+        }
+        self
+    }
+
     pub fn opts(&self) -> SynthesisOpts {
         SynthesisOpts {
             max_iters: usize::try_from(self.max_iters).unwrap_or(usize::MAX),
@@ -326,7 +354,11 @@ impl WireSynthesis {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireSrs {
     pub title: String,
+    /// The synthesis as run: as sent, times `scale`.
     pub synthesis: WireSynthesis,
+    /// The target's highest acceleration as sent, g.
+    pub spec_peak_g: f64,
+    pub scale: Option<Scale>,
     pub envelope_alarm_db: (f64, f64),
     pub envelope_abort_db: (f64, f64),
     pub envelope_per_band: Option<Vec<WireEnvelopeBand>>,
@@ -396,11 +428,13 @@ pub struct Derived {
     pub spacing_s: f64,
     pub call_budget_s: f64,
     pub feasibility: (&'static str, String),
+    pub scale: Option<AppliedScale>,
+    pub above_spec: Option<AboveSpec>,
 }
 
 impl Derived {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "grid": self.grid.to_json(),
             "bands_hz": preview::band_list(&self.bands_hz),
             "target_g": preview::value_list(&self.target_g),
@@ -409,7 +443,9 @@ impl Derived {
             "spacing_s": num(round(self.spacing_s, 4)),
             "call_budget_s": num(round(self.call_budget_s, 4)),
             "feasibility": {"verdict": self.feasibility.0, "message": self.feasibility.1},
-        })
+        });
+        spec_scale::describe(&mut out, self.scale.as_ref(), self.above_spec.as_ref());
+        out
     }
 }
 
@@ -606,6 +642,9 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
         "config.synthesis",
         fs_hz,
     )?;
+    let scale = Scale::parse(&c.obj("target")?)?;
+    let spec_peak_g = synthesis.target.peak_g();
+    let synthesis = synthesis.times(Scale::factor(scale));
 
     let (mut alarm, mut abort) = (
         hertzforge_srs::service::config::DEFAULT_ALARM_DB,
@@ -960,6 +999,8 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
     Ok(WireSrs {
         title,
         synthesis,
+        spec_peak_g,
+        scale,
         envelope_alarm_db: alarm,
         envelope_abort_db: abort,
         envelope_per_band: per_band,
@@ -1020,7 +1061,11 @@ pub fn parse_preview(params: &Map<String, Value>) -> Result<WireSynthesis, Metho
         "bands",
     )?;
     let fs_hz = crate::protocol::named_f64(params, "fs_hz")?.unwrap_or(DEFAULT_FS_HZ);
-    parse_synthesis(target, bands, params.get("synthesis"), "synthesis", fs_hz)
+    let scale = Scale::parse(&Obj::of(&params["target"], "target")?)?;
+    Ok(
+        parse_synthesis(target, bands, params.get("synthesis"), "synthesis", fs_hz)?
+            .times(Scale::factor(scale)),
+    )
 }
 
 // ---------------------------------------------------------------------------------
@@ -1109,6 +1154,16 @@ impl WireSrs {
         self.schedule().pulses_for(i)
     }
 
+    /// The target as sent, with its scale and the levels it is run at.
+    pub fn test_spec(&self) -> Spec<'_> {
+        Spec {
+            peak_g: self.spec_peak_g,
+            of: "g peak SRS",
+            scale: self.scale,
+            levels_db: &self.levels_db,
+        }
+    }
+
     /// The identification burst's cap in force, volts.
     pub fn identification_vpk_cap(&self) -> f64 {
         self.control().identification_vpk_cap()
@@ -1118,6 +1173,7 @@ impl WireSrs {
     pub fn control(&self) -> SrsControl {
         let mut c = SrsControl::new(self.drive_vpk_ceiling, self.drive_vpk_abort);
         c.sysid_max_vpk = self.sysid_max_vpk;
+        c.sysid_at_level = true;
         c.min_mean_coherence = self.min_mean_coherence;
         c.rate_model = self.rate_model();
         c.guards.budget_fraction = self.law_budget;
@@ -1364,6 +1420,7 @@ impl WireSrs {
 
         // The schedule and the spacing, as classical shock's.
         check_schedule(&mut r, self);
+        self.test_spec().check(&mut r, "target.scale.value");
         let floor_ok = |x: f64| x.is_finite() && (0.0..=MAX_SPACING_S).contains(&x);
         for (field, v) in [
             ("spacing.cooling_s", self.cooling_s),
@@ -1743,6 +1800,8 @@ impl WireSrs {
             spacing_s,
             call_budget_s: self.law_budget * spacing_s,
             feasibility,
+            scale: self.test_spec().applied(),
+            above_spec: self.test_spec().above(),
         };
         (r, Some(derived))
     }
@@ -2213,7 +2272,7 @@ mod tests {
         assert_eq!(w.excitation, SysIdExcitation::Shaped);
         assert_eq!((w.sysid_level_db, w.sysid_nfft), (-20.0, 1024));
         assert_eq!(w.sysid_max_vpk, None);
-        assert!((w.identification_vpk_cap() - 0.05).abs() < 1e-15);
+        assert_eq!(w.identification_vpk_cap(), w.drive_vpk_ceiling);
         assert_eq!(w.law.id, "srs_ratio");
         assert_eq!(w.max_gain_rise_db, 6.0);
         assert_eq!(w.abort_factor, 2.0);

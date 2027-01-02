@@ -3898,6 +3898,7 @@ mod sine_rig {
             metadata: Vec::new(),
             law_guards: None,
             control_tick_s: None,
+            schedule: Default::default(),
         }
     }
 

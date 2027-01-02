@@ -12,6 +12,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import { clock } from '../words';
 	import { backlogWords, delayWords, endWords, faultWords, rateWords, recorderCardStatus, RECORDER_STOP_WORDS, savedWords, secs, spanWords, type RecorderCardSetup } from './recorderWords';
+	import { withArming } from '$lib/acquire/stationNow.svelte';
 
 	interface Props {
 		/** The state with the live frame laid over it. */
@@ -28,7 +29,7 @@
 	let { status, live, setup, lastSaved, faulted, folder, compact = false }: Props = $props();
 
 	const end = $derived((status?.end ?? null) as RecorderEnd | null);
-	const st = $derived(recorderCardStatus(status, setup, end));
+	const st = $derived(withArming(recorderCardStatus(status, setup, end), status?.state));
 	const grid = $derived(status?.grid ?? null);
 	const rec = $derived(status?.recording ?? null);
 	const backlog = $derived(backlogWords(rec?.backlog_s));

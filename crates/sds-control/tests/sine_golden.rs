@@ -9,6 +9,7 @@ use hertzforge_random_laws::CheckCase;
 use hertzforge_sine::{RunMode, SweepDirection};
 use hertzforge_sine_laws::{SineCaseEnd, SineCaseMeasure, SineCheckCase};
 use sds_control::codec::{self, Arrays, Frame};
+use sds_control::review::{Drive, Mark, Review, Row};
 use sds_control::sine::config::{self, CheckContext, Grid, LawRef};
 use sds_control::sine::profile::{self as sprofile, Crossover, Kinematics, Peaks, ProfileFigures};
 use sds_control::sine::subscribe;
@@ -341,6 +342,7 @@ fn running() -> SineView {
     ];
     v.law = Some(law);
     v.feasibility = Some(("pass", "The profile is within the shaker's ratings.".into()));
+    v.review = Some(Arc::new(review().to_json()));
     v.t_s = Some(236.75);
     v.rate = Rate::OctPerMin(-2.0);
     v.achieved_db = Some(-6.0);
@@ -366,6 +368,46 @@ fn running() -> SineView {
     v.alarms = Vec::<Alarm>::new();
     v.figures = Some(Arc::new(figures()));
     v
+}
+
+fn review() -> Review {
+    let row = |channel, description: &str, snr_db, rms, peak| Row {
+        channel,
+        description: description.into(),
+        control: channel == 1,
+        limited: channel == 3,
+        unit: "g".into(),
+        snr_db: Some(snr_db),
+        rms: Some(rms),
+        peak: Some(peak),
+        mark: Mark::Ok,
+        flags: Vec::new(),
+    };
+    Review {
+        level_db: 0.0,
+        drive: Some(Drive {
+            vrms: 0.25,
+            peak_v: Some(0.3536),
+            ceiling_v: Some(5.0),
+            mark: Mark::Plain,
+            flags: Vec::new(),
+        }),
+        rows: vec![
+            row(1, "Control", 42.3, std::f64::consts::FRAC_1_SQRT_2, 1.0),
+            Row {
+                mark: Mark::Limiting,
+                flags: vec![
+                    "Limit will be active from 310 to 354 Hz: it holds the drive down on 12 \
+                     lines, by up to 2.1 dB"
+                        .into(),
+                ],
+                ..row(3, "Fixture", 38.5, 1.0607, 1.5)
+            },
+        ],
+        basis: "Predicted from this identification, taking the article to respond in proportion \
+                to the drive."
+            .into(),
+    }
 }
 
 fn figures() -> Figures {
@@ -406,6 +448,7 @@ fn figures() -> Figures {
         ],
         time: vec![(1, vec![0.0, 0.25, 0.5, 0.25])],
         time_fs_hz: 16384.0,
+        held: Default::default(),
         identification: Some(IdentFigures {
             freqs_hz: vec![100.0, 200.0, 300.0],
             gain: vec![0.5, 1.0, 0.75],

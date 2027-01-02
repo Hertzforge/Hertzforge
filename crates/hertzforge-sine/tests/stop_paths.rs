@@ -43,7 +43,8 @@ use hertzforge_sine::{
     CompositeMode, CompressionPreset, DwellFor, DwellPlan, FeedforwardConfig, LadderConfig,
     NotchGovernorConfig, ProfileRow, RunState, RungFor, SineProfile, SineService,
 };
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 const FS_HZ: f64 = 8_192.0;
@@ -71,6 +72,8 @@ struct Counters {
     /// its silence prefill, and a non-regenerating output (the NI 9263) then takes
     /// nothing more.
     waits: AtomicU32,
+    /// The identification has ended ([`identify`]): the input no longer hears the drive.
+    identified: AtomicBool,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -78,7 +81,8 @@ struct Counters {
 ///
 /// Its input is a constant, deliberately: these tests are about the stop paths,
 /// and a plant whose response depended on the drive would make the trip they are
-/// asserting depend on the servo's behaviour too.
+/// asserting depend on the servo's behaviour too. Only the identification, which steps its
+/// drive up until it is heard at the test's level, hears the drive, [`HEARD_EU_PER_V`] of it.
 struct CountingBackend {
     c: Arc<Counters>,
     n_in: usize,
@@ -87,6 +91,9 @@ struct CountingBackend {
     level: f32,
     /// Simulated output buffer: frames queued, and the capacity.
     queued: usize,
+    /// The frames queued, and those played and not read yet: the identification's.
+    playing: VecDeque<f32>,
+    played: VecDeque<f32>,
     capacity: usize,
     /// Frames the device plays out on every `read_input` (a DMA-clocked AO
     /// draining at the sample clock).
@@ -106,6 +113,8 @@ impl CountingBackend {
             n_out,
             level,
             queued: 0,
+            playing: VecDeque::new(),
+            played: VecDeque::new(),
             capacity: BLOCK * 8,
             drain_per_read: BLOCK,
             started: false,
@@ -113,6 +122,25 @@ impl CountingBackend {
             fed: false,
         }
     }
+
+    /// One read's worth of the sample clock.
+    fn play(&mut self) {
+        self.queued = self.queued.saturating_sub(self.drain_per_read);
+        for _ in 0..self.drain_per_read {
+            self.played
+                .push_back(self.playing.pop_front().unwrap_or(0.0));
+        }
+    }
+}
+
+/// What the identification hears of the drive. The tone's first drive comes from it: 1.1 mV
+/// for the 1 g these runs hold.
+const HEARD_EU_PER_V: f32 = 900.0;
+
+/// Identify, the input hearing the drive until it is done.
+fn identify(svc: &mut SineService, c: &Counters) {
+    svc.run_sysid(4096).expect("sysID");
+    c.identified.store(true, Ordering::SeqCst);
 }
 
 impl Backend for CountingBackend {
@@ -164,6 +192,8 @@ impl Backend for CountingBackend {
         self.c
             .queued_at_stop
             .store(self.queued as u32, Ordering::Relaxed);
+        self.playing.clear();
+        self.played.clear();
         self.started = false;
         Ok(())
     }
@@ -177,10 +207,22 @@ impl Backend for CountingBackend {
         if frames == 0 {
             return Ok(InputRead::NoDataYet);
         }
-        for v in out[..frames * self.n_in].iter_mut() {
-            *v = self.level;
+        let identifying = !self.c.identified.load(Ordering::SeqCst);
+        // What played while the output's room was asked for is read first.
+        if !identifying || self.played.len() < frames {
+            self.play();
         }
-        self.queued = self.queued.saturating_sub(self.drain_per_read);
+        for v in out[..frames * self.n_in].chunks_mut(self.n_in) {
+            let heard = self.played.pop_front().unwrap_or(0.0);
+            v.fill(
+                self.level
+                    + if identifying {
+                        heard * HEARD_EU_PER_V
+                    } else {
+                        0.0
+                    },
+            );
+        }
         Ok(InputRead::Frames(frames))
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
@@ -198,6 +240,8 @@ impl Backend for CountingBackend {
         let room = self.capacity.saturating_sub(self.queued);
         let taken = offered.min(room);
         self.queued += taken;
+        self.playing
+            .extend(drive.iter().step_by(self.n_out).take(taken));
         self.fed |= self.started && taken > 0;
         if let Ok(mut w) = self.c.written.lock() {
             w.extend(drive.iter().step_by(self.n_out).take(taken));
@@ -209,7 +253,7 @@ impl Backend for CountingBackend {
     /// that only drained on `read_input` would make the wait time out, and the
     /// timeout is not the behaviour under test.
     fn output_space(&mut self) -> Option<usize> {
-        self.queued = self.queued.saturating_sub(self.drain_per_read);
+        self.play();
         Some(self.capacity.saturating_sub(self.queued))
     }
     fn poll_status(&mut self) -> BackendStatus {
@@ -304,6 +348,7 @@ fn cfg(cola: bool, drive_vpk_abort: f64) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -334,7 +379,7 @@ fn engaged_on(
     .with_block_frames(BLOCK);
     svc.assess_feasibility().expect("no shaker configured");
     svc.arm().expect("shared clock + abort bound");
-    svc.run_sysid(4096).expect("sysID");
+    identify(&mut svc, &c);
     assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
     assert_eq!(svc.state(), RunState::Engaged);
     (svc, c)
@@ -632,7 +677,7 @@ fn periodic_save_honors_its_interval() {
     let mut svc = SineService::new(
         cfg,
         table(false),
-        Box::new(CountingBackend::new(c, 1, 1, 1.0)),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
         hertzforge_module_abi::StationClass::NiReal,
         0x51E5_0001,
         Some(dir.clone()),
@@ -641,7 +686,7 @@ fn periodic_save_honors_its_interval() {
     .with_block_frames(BLOCK);
     svc.assess_feasibility().unwrap();
     svc.arm().unwrap();
-    svc.run_sysid(4096).unwrap();
+    identify(&mut svc, &c);
     assert!(svc.coherence_gate().unwrap());
     svc.start_capture("psave")
         .expect("armed, so the rate is honest");
@@ -721,7 +766,7 @@ fn the_identification_burst_starts_and_ends_at_rest() {
     .with_block_frames(BLOCK);
     svc.assess_feasibility().expect("no shaker configured");
     svc.arm().expect("arm");
-    svc.run_sysid(4096).expect("sysID");
+    identify(&mut svc, &c);
     let w = c.written.lock().unwrap().clone();
     let peak = w.iter().fold(0f32, |m, v| m.max(v.abs()));
     assert!(peak > 0.0, "no burst was written");
@@ -760,7 +805,7 @@ fn the_tone_runs_on_from_the_engage_lead_in_without_a_gap() {
     .with_block_frames(BLOCK);
     svc.assess_feasibility().expect("no shaker configured");
     svc.arm().expect("arm");
-    svc.run_sysid(4096).expect("sysID");
+    identify(&mut svc, &c);
     let burst = c.written.lock().unwrap().len();
     assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
     for _ in 0..6 {
@@ -844,20 +889,18 @@ fn a_drive_under_one_output_step_is_named_in_the_log_and_the_trip() {
 }
 
 // =============================================================================
-// The identification burst is on the test band, under the drive ceiling
+// The identification burst is on the test band
 // =============================================================================
 
-/// The burst was white to Nyquist at a level under a fixed 0.05 V, logged as
-/// "under full level": 7 % of it fell in a dwell's band and the armature saw 8.9 g
-/// pk for a 0.25 g test (bench S1b, 2026-12-04). It is now noise band-limited to
-/// the identification band (an octave either side of a dwell, then an octave of
-/// margin, at least a tenth of the rate wide), and its peak is the identification
-/// level under the drive ceiling (with no cap, Kevin 2026-12-05). Red before: the
-/// 200 Hz dwell's white burst put about a fifth of its energy on its band.
+/// The burst was white to Nyquist: 7 % of it fell in a dwell's band and the armature saw
+/// 8.9 g pk for a 0.25 g test. It is now noise band-limited to the identification band (an
+/// octave either side of a dwell, then an octave of margin, at least a tenth of the rate
+/// wide). Red before: the 200 Hz dwell's white burst put about a fifth of its energy on its
+/// band. The level steps before it are the same noise; the ceiling is over all of them.
 #[test]
-fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling() {
+fn the_identification_burst_is_on_the_test_band() {
     let c = Arc::new(Counters::default());
-    // cfg(_, 10.0): the ceiling is 9 V; the identification is at -20 dB.
+    // cfg(_, 10.0): the ceiling is 9 V.
     let mut svc = SineService::new(
         cfg(false, 10.0),
         table(false),
@@ -870,7 +913,7 @@ fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling()
     .with_block_frames(BLOCK);
     svc.assess_feasibility().expect("no shaker configured");
     svc.arm().expect("arm");
-    svc.run_sysid(4096).expect("sysID");
+    identify(&mut svc, &c);
     let w: Vec<f64> = c
         .written
         .lock()
@@ -879,21 +922,7 @@ fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling()
         .map(|v| f64::from(*v))
         .collect();
     let peak = w.iter().fold(0f64, |m, v| m.max(v.abs()));
-    // Under a 9 V ceiling at -20 dB the burst peaks at 0.9 V.
-    let level = 9.0 * 10f64.powf(-20.0 / 20.0);
-    assert!(
-        peak <= level * (1.0 + 1e-6) && peak > 0.99 * level,
-        "the burst peaks at {peak} V; its level under the 9 V ceiling is {level} V"
-    );
-    // The ceiling is the reference at every ceiling, with no cap.
-    assert_eq!(
-        hertzforge_sine::service::sysid_burst_peak_vpk(-20.0, 0.02),
-        0.002
-    );
-    assert_eq!(
-        hertzforge_sine::service::sysid_burst_peak_vpk(0.0, 10.0),
-        10.0
-    );
+    assert!(peak > 0.0 && peak <= 9.0, "{peak} V");
     let (lo, hi) = hertzforge_sine::service::sysid_burst_band((DWELL_HZ, DWELL_HZ), FS_HZ);
     let (f, p) = hertzforge_dsp::spectrum::psd_welch(&w, FS_HZ, 4096, 0.5);
     let total: f64 = p.iter().sum();

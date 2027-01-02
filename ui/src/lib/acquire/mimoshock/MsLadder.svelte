@@ -9,8 +9,10 @@
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { db } from '../words';
-	import { parseLevels, RECORD_LENGTHS } from './msSetup';
+	import { defaultLevels, levelsText as shown, parseLevels } from '../defaultLevels.svelte';
+	import { RECORD_LENGTHS } from './msSetup';
 	import type { MimoShockStore } from './msStore.svelte';
 
 	interface Props {
@@ -49,7 +51,7 @@
 						d.schedule.levels_db = parseLevels(levelsText);
 					}}
 				/>
-				<span class="aq-small aq-muted">Rising, the last 0 dB. Usual: -12, -9, -6, -3, -1.5, 0, with a half step before full level.</span>
+				<span class="aq-small aq-muted">Rising, the last 0 dB. Usual: {shown(defaultLevels())}.</span>
 				<Findings items={errs('schedule.levels_db').map((message) => ({ level: 'error' as const, message }))} />
 			</div>
 			<div class="sel">
@@ -79,7 +81,7 @@
 	<section class="aq-panel" aria-labelledby="ms-g-title">
 		<div class="aq-head"><h2 id="ms-g-title">Pulse Grid</h2><span class="aq-sub">Every record of the run is on this grid.</span></div>
 		<div class="aq-fields">
-			<NumberField id="ms-fs" label="Sample rate" unit="Hz" step={1000} min={1000} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} help="The run adopts the rate the station runs at." />
+			<SampleRateField id="ms-fs" label="Sample rate" unit="Hz" step={1000} min={1000} bind:value={d.acquisition.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} help="The run adopts the rate the station runs at." />
 			<div class="sel">
 				<label for="ms-rl" class="lbl">Record length</label>
 				<select id="ms-rl" class="field num" value={d.acquisition.record_len ?? ''} disabled={locked} onchange={(e) => (d.acquisition.record_len = e.currentTarget.value ? Number(e.currentTarget.value) : null)} data-testid="ms-record-len">

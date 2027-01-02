@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { runActions, type RunContext } from './actions';
 import { NO_MODEL, StoredModel, type ModelHost } from './model/storedModel.svelte';
-import { appliesFirst, flowNoteOf, opensNew, proceedHold, runHold, startHold, type FlowHost } from './setupFlow';
+import { appliesFirst, flowNoteOf, opensNew, proceedHold, runHold, standing, startHold, type FlowHost } from './setupFlow';
 
 /** The screens with a setup footer of their own; every other test's is on the pulse screen's. */
 const SCREENS = ['RandomScreen.svelte', 'pulse/PulseScreen.svelte'];
@@ -23,6 +23,12 @@ function host(over: Partial<RunContext> = {}, state = 'unconfigured'): FlowHost 
 }
 
 describe('the one state between a setup and its run', () => {
+	it('counts what stands before a run for the strip of a folded summary', () => {
+		expect([standing(TABS, 0, null), standing(wrong(3), 0, null), standing(wrong(3), 0, 'Load the stored model.')]).toEqual([0, 3, 4]);
+		// what the start needs says the missing model itself
+		expect(standing(TABS, 2, 'Load the stored model.')).toBe(2);
+	});
+
 	it('never says nothing is missing beside a section with errors', () => {
 		const h = host();
 		const hold = proceedHold(h, wrong(8), FREE);
@@ -86,14 +92,20 @@ describe('the one state between a setup and its run', () => {
 	it('says what the station lacks beside a setup that is ready', () => {
 		const of = (startNeeds: string[]) => flowNoteOf({ ...host(), startNeeds }, TABS, FREE, null);
 		expect(of(['Choose the structure.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. Start waits: Choose the structure.' });
-		expect(of(['Choose the structure.', 'Set the rate.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. 2 things hold Start, each listed with what to do.' });
+		expect(of(['Choose the structure.', 'Set the rate.'])).toEqual({ tone: 'warn', text: 'Proceed to Run applies the setup. Start waits for 2 things: 1. Choose the structure. 2. Set the rate.' });
 	});
 
-	it('says how many things hold Start once the service has the setup, as Start does', () => {
+	it('names every thing that holds Start once the service has the setup too: the Summary that lists them can be folded', () => {
 		const reason = '2 things hold Start, each listed with what to do.';
 		const start = { visible: true, enabled: false, reason };
-		const held = { ...host({ setup: 'applied' }, 'configured'), startNeeds: ['a', 'b'] };
-		expect(flowNoteOf({ ...held, actions: { ...held.actions, start } }, TABS, FREE, null).text).toBe(`The service holds this setup. ${reason}`);
+		const held = { ...host({ setup: 'applied' }, 'configured'), startNeeds: ['Choose the structure.', 'Set the rate.'] };
+		expect(flowNoteOf({ ...held, actions: { ...held.actions, start } }, TABS, FREE, null).text).toBe('The service holds this setup. Start waits for 2 things: 1. Choose the structure. 2. Set the rate.');
+		// beside errors in the sections too, which come first
+		const wrong = [{ label: 'Channels', errors: 1, warnings: 0 }];
+		const first = 'Fix the error on Channels first.';
+		expect(flowNoteOf({ ...host(), startNeeds: held.startNeeds }, wrong, FREE, first).text).toBe(`${first} Start waits for 2 things: 1. Choose the structure. 2. Set the rate.`);
+		expect(flowNoteOf(held, wrong, FREE, null).text).toBe(`The service holds this setup. ${first} Start waits for 2 things: 1. Choose the structure. 2. Set the rate.`);
+		expect(flowNoteOf({ ...host(), startNeeds: held.startNeeds }, wrong, FREE, 'Take the seed first.').text, 'another hold is said by itself').toBe('Take the seed first.');
 	});
 
 	it('says Start waits for a stored model not loaded, and why, in the words the model has for it', () => {

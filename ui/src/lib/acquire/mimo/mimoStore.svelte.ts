@@ -1089,6 +1089,7 @@ export class MimoState {
 		this.status = res.state;
 		this.model.onState(was, res.state);
 		this.setHeld({ runId: res.state.run_id, key });
+		this.acq.applied?.('mimo_random', setup, key);
 		return true;
 	}
 

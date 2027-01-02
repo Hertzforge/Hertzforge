@@ -49,6 +49,24 @@ def test_a_shock_limit_of_several_channels_asks_for_the_dof_by_its_field(tmp_pat
     assert dof.to_json()['required_when'] == 'the limit is of more than one channel'
 
 
+def test_a_matrix_that_cannot_be_read_with_the_others_is_asked_for_by_its_field(tmp_path):
+    project, params = asked('response_limits', tmp_path / 'spec.hforge')
+    data = project['Run 2']
+    data.response_dof, data.reference_dof = ([str(dof).replace('1', '9', 1) if str(dof)[0] == '1' else dof
+                                              for dof in dofs]
+                                             for dofs in (data.response_dof, data.reference_dof))
+    answer = Client(project).op('response_limits', **params)
+    assert not answer.ok and 'not all at the same points' in answer.said
+    assert answer.error['detail']['params'] == ['source', 'more']
+    # and a matrix of one line has no spectrum to take an axis from
+    project, params = asked('take_axis', tmp_path / 'spec.hforge')
+    data = project[params['source']]
+    data.abscissa, data.ordinate = data.abscissa[-1:], data.ordinate[:, -1:]
+    answer = Client(project).op('take_axis', **params)
+    assert not answer.ok and 'a spectrum needs two' in answer.said
+    assert answer.error['detail']['param'] == 'source'
+
+
 @pytest.mark.parametrize(('op', 'given', 'param'), [
     ('expand_field', {'rule': 'factor', 'factor': 0.0}, 'factor'),
     ('replication_reference', {'scale': 2.0}, 'scale_reason'),

@@ -480,7 +480,7 @@ describe('the origin the Arm verb shows', () => {
 		expect(heldFrom({ kind: 'seed', object: 'Typed Levels', checksum: 'ab' })).toBe('Seeded from "Typed Levels"');
 		expect(heldFrom({ kind: 'setup', name: 'A' })).toBe('From the setup opened');
 		expect(heldFrom(null)).toBe('From the setup opened');
-		for (const screen of ['mimo/MimoReference.svelte', 'mimomixed/MmixReference.svelte', 'mimo/MimoSummary.svelte']) expect(readFileSync(fileURLToPath(new URL('../' + screen, import.meta.url)), 'utf8'), screen).toMatch(/heldFrom\(knownOrigin\(/);
+		for (const screen of ['mimo/MimoReference.svelte', 'mimomixed/MmixReference.svelte', 'mimo/sections.ts']) expect(readFileSync(fileURLToPath(new URL('../' + screen, import.meta.url)), 'utf8'), screen).toMatch(/heldFrom\(knownOrigin\(/);
 	});
 
 	it('is found from the store the run verbs are given, and kept across a reload', () => {

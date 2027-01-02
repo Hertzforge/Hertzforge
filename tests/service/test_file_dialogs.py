@@ -53,6 +53,19 @@ def test_linux_takes_zenity_then_kdialog_and_needs_a_desktop():
         dialogs.command('open', platform='linux', which=which(), environ=desktop)
 
 
+def test_a_folder_is_chosen_on_each_platform():
+    mac = dialogs.command('folder', platform='darwin', which=which('osascript'))
+    assert mac[-1] == 'POSIX path of (choose folder with prompt "Choose a Folder")'
+    windows = dialogs.command('folder', platform='win32', which=which('powershell'))[4]
+    assert 'FolderBrowserDialog' in windows and "$d.Description = 'Choose a Folder'" in windows
+    assert '{ $d.SelectedPath }' in windows and '$d.FileNames' not in windows
+    desktop = {'DISPLAY': ':0'}
+    zenity = dialogs.command('folder', platform='linux', which=which('zenity'), environ=desktop)
+    assert zenity[-1] == '--directory' and '--save' not in zenity
+    kdialog = dialogs.command('folder', platform='linux', which=which('kdialog'), environ=desktop)
+    assert kdialog[-2:] == ['--getexistingdirectory', '.']
+
+
 def _ran(code, out='', err=''):
     return lambda args, **_kw: subprocess.CompletedProcess(args, code, out, err)
 

@@ -168,14 +168,16 @@ def test_a_stretch_after_a_slope_stays_in_g_and_a_varying_band_keeps_its_rows():
     assert len(rows) == len(typed) + 1 > 2
 
 
-def test_the_sweeps_that_end_a_test_are_counted_out():
+def test_the_sweeps_of_a_test_are_counted_out_level_by_level():
     p, name = stated('sine', quality={'sweep': {
-        'rate': 1.0, 'unit': 'oct/min', 'law': 'log', 'direction': 'both', 'sweeps': 1}})
+        'rate': 1.0, 'unit': 'oct/min', 'law': 'log', 'direction': 'both', 'sweeps': 2}})
     part = seeds.seed(p, name, 'sine')
     shown = {each['path']: each['lines'] for each in seeds.shown(part)}
-    assert shown['schedule.full_level'] == ['1 sweep']
-    assert shown['test.end'] == [
-        '3 sweeps: 1 at each of the 2 levels before full, then 1 at full level']
+    assert shown['schedule.levels_db'] == ['-12, -6, 0 dB']
+    assert shown['schedule.holds'] == ['1 sweep, 1 sweep, 2 sweeps']
+    assert shown['test.path'] == ['Up and down']
+    # the schedule alone ends the test: nothing else counts its sweeps
+    assert not {'schedule.full_level', 'test.end'} & set(shown)
 
 
 # ---- an issued spectrum and a test of a waveform -------------------------------------------------

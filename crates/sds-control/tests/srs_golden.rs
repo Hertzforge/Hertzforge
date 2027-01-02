@@ -182,6 +182,7 @@ fn pulse_figures() -> PulseFigures {
             target: TARGET.to_vec(),
             edges: edges(),
             measured: Some(MEASURED_SRS.to_vec()),
+            held: Default::default(),
         }),
         measured: Some(PULSE.to_vec()),
         drive: DRIVE.to_vec(),
@@ -193,6 +194,7 @@ fn pulse_figures() -> PulseFigures {
             gains: vec![1.0, 1.125, 0.875],
         }),
         limits: vec![LimitFigures {
+            channel: 3,
             name: "Fixture".into(),
             bands_hz: BANDS.to_vec(),
             predicted: vec![10.0, 45.0, 20.0],
@@ -244,6 +246,7 @@ fn running() -> SrsView {
         clock: Some("shared"),
         mode: ShockRunMode::Auto,
         levels_db: vec![-12.0, -6.0, 0.0],
+        spec_scale_db: None,
         level_db: Some(-6.0),
         rung: Some(1),
         pulses: Counts {
@@ -282,6 +285,7 @@ fn running() -> SrsView {
         misses: 0,
         feasibility: Some(("pass", "The pulse is within the shaker's ratings.".into())),
         checks: None,
+        review: None,
         end: None,
         fire: None,
         streaming: true,
@@ -293,7 +297,7 @@ fn identification() -> IdentFigures {
     IdentFigures {
         freqs_hz: vec![100.0, 200.0, 300.0],
         gain: vec![0.5, 1.0, 0.75],
-        floor: 0.05,
+        floor: Some(0.05),
         coherence: vec![0.99, 0.5, 0.98],
         hold: 0.8,
         unit: "g".into(),
@@ -353,10 +357,12 @@ fn event_srs_data() -> (Value, Arrays) {
     let ident = identification();
     let law = law_readings();
     let rows = vec![row()];
+    let live = sds_control::pulse::live::Live::default();
     let ctx = DataContext {
         view: &v,
         last: Some(&figures),
         identification: Some(&ident),
+        live: &live,
         law: &law,
         rows: &rows,
     };

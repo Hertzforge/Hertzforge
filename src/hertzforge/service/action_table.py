@@ -239,6 +239,14 @@ WHOLE = {
     'project.add_environment_source': 'a source is hashed whole, so a change to any of it '
                                       'shows; the operations that reduce it read the records '
                                       'picked',
+    'project.make_component_map': 'the lowest elastic mode of the shapes is read, whichever is '
+                                  'picked',
+    'project.derive_for_component': 'every field record of the environment is mapped, each matrix '
+                                    'whole',
+    'project.derive_single_axis': 'every mapped record of the environment is taken, each matrix, '
+                                  'time history or set of tones whole',
+    'project.state_stood': 'what stood in the component\'s place is the same for every channel of a '
+                           'source',
     'project.issue_derivation': 'a specification is issued whole',
     'project.add_channels': 'it adds channels to the table',
     'project.add_controller_settings': 'a controller column belongs to every row of the table',
@@ -259,14 +267,20 @@ WHOLE = {
     **dict.fromkeys((
         'project.derive_reference_matrix', 'project.derive_limit_rebuild',
         'project.reference_from_levels', 'project.derive_table_reference',
-        'project.expand_field', 'project.preview_lab_test'),
+        'project.expand_field', 'project.map_to_component', 'project.preview_lab_test',
+        'project.check_component_map', 'project.compare_component_routes',
+        'project.response_limits', 'project.compare_component_test'),
         'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
+    'project.take_axis': 'the motion along an axis is of every channel at the interface: a matrix, a time '
+                         'history or tones are read whole',
+    'project.correct_mass_loading': 'one factor by line goes on every channel of the record',
+    'project.map_tones': 'each tone is taken by the motion of every gauge the map reads',
     'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
     **dict.fromkeys((
         'project.shape_profile', 'project.workmanship_floor', 'project.add_margin',
         'project.shape_shock', 'project.margin_shock', 'project.shape_sine',
         'project.margin_sine', 'project.notch_sine', 'project.sweep_sine', 'project.mixed_specification',
-        'project.margin_on_tones'),
+        'project.margin_on_tones', 'project.add_expansion_allowance'),
         'a limit or a specification is shaped and given its margin whole, so every channel has '
         'the same treatment'),
     **dict.fromkeys((
@@ -440,6 +454,13 @@ def _sensors_placed(project: Any, name: str) -> str:
     return '' if placed else 'It names no sensor model at a node of its geometry'
 
 
+def _waits_for_a_person(project: Any, name: str) -> str:
+    """Why an object has no import to confirm: only one an agent brought in waits for it."""
+    from hertzforge.core.brought_in import waits
+
+    return '' if waits(project[name]) else 'Nothing in it waits to be confirmed'
+
+
 def _modal_test_frames(project: Any, name: str) -> str:
     """Why Estimate Again cannot take this time history: it is not a Modal Test run's
     measurement frames (its object group's run record a Modal Test's, holding the frame
@@ -469,6 +490,7 @@ WHEN: dict[str, tuple[str, Callable[[Any, str], str]]] = {
     'project.sensors': ('table', _sensors_placed),
     'project.fit_modes': ('frf', _fittable),
     'project.reprocess_modal_test': ('source', _modal_test_frames),
+    'project.confirm_brought_in': ('object', _waits_for_a_person),
 }
 
 #: why the core (`Project.selection_verbs`) turns down a pair, where the verb's own reason
@@ -553,7 +575,7 @@ def defaults(project: Any, kinds: list[str], names: list[str],
     if len(kinds) == 1:
         kind = kinds[0]
         if kind in ('shape_set', 'element_shape_set', 'channel_table', 'matched_modes',
-                    'element_stress'):
+                    'element_stress', 'component_map'):
             return ['Table']
         # a time comparison's Scores row is its form (`project.set_time_comparison_window`),
         # which draws the same reading

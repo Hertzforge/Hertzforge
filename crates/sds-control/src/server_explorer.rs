@@ -642,12 +642,14 @@ impl Service {
         let v = run.view();
         let (_, survey) = run.data.survey();
         let spectra = run.data.spectra();
-        let (first, samples) = run.data.time();
+        let last = |frames: u64| run.data.time(frames);
+        let history = run.data.history();
         let ctx = DataContext {
             view: &v,
             survey: &survey,
             spectra: &spectra,
-            time: Some((first, v.grid.fs_hz, &samples)),
+            history: history.as_deref(),
+            time: Some((v.grid.fs_hz, &last)),
         };
         let mut arrays = Arrays::new();
         let data = subscribe::data_json(&ctx, sub, &mut arrays);

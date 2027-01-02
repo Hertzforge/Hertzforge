@@ -97,8 +97,9 @@ def test_the_lost_samples_cost_frames_and_the_derivation_replays(derived):
     # the frames there are, then those used
     assert reduced['Descent 1 Screened'][4] == reduced['Descent 1 Screened'][3]
     assert int(reduced['Descent 2 Screened'][4]) < int(reduced['Descent 2 Screened'][3])
-    # the end band the records only partly fill, and the level held flat past the last whole one
-    assert results['one']['after']['Open findings'] == '3'    # and no time on test
+    # the end band the records only partly fill, the level held flat past the last whole one and the
+    # samples Descent 2 lost, which is a caution
+    assert results['one']['after']['Open findings'] == '4'    # and no time on test
     assert results['one']['replay']['Result'].startswith('Every step gave what was recorded')
 
 
@@ -269,7 +270,7 @@ def test_the_steep_segments_are_a_look_that_a_person_accepts_with_a_reason(deriv
     session, results = derived
     (row,) = results['one']['steep']
     assert results['one']['before'] == {
-        'Can be issued': 'No: 1 finding to settle first', 'Open findings': '5'}, 'no check yet'
+        'Can be issued': 'No: 1 finding to settle first', 'Open findings': '6'}, 'no check yet'
     assert results['one']['after']['Can be issued'] == 'Nothing found stands in the way'
     assert row[1] == SEVERITIES['look'] and row[5] == 'Yes'      # it can be accepted
     record = session.project[example.ONE]

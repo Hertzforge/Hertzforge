@@ -334,20 +334,21 @@ describe('one window against the control service', () => {
 			client.connect();
 			await client.whenOpen();
 			const id = display.addPlot('time') as string;
-			const points = () => display.accepted?.plots?.find((p) => p.id === id)?.points;
-			await until(() => points() === 1024);
-			// A new length every 10 ms for 0.4 s, four to a debounce: the subscription must not wait
+			const seconds = () => display.accepted?.plots?.find((p) => p.id === id)?.window_s;
+			const show = (window_s: number) => display.updatePlot(id, { display: { ...display.plot(id)!.display, window_s } });
+			await until(() => display.accepted?.plots?.some((p) => p.id === id) ?? false);
+			// A new time shown every 10 ms for 0.4 s, four to a debounce: the subscription must not wait
 			// for the changes to stop.
 			const from = sent.length;
 			for (let i = 1; i <= 40; i++) {
-				display.updatePlot(id, { points: 512 + 8 * i });
+				show(i / 100);
 				await new Promise((r) => setTimeout(r, 10));
 			}
 			const during = sent.slice(from);
 			expect(during.length).toBeGreaterThan(1);
 			// And the last change is the one the service ends on.
-			display.updatePlot(id, { points: 2048 });
-			await until(() => points() === 2048, 1000);
+			show(2);
+			await until(() => seconds() === 2, 1000);
 		} finally {
 			stop();
 		}

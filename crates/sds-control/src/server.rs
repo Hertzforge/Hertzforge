@@ -364,7 +364,7 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     instrument.list, instrument.read, instrument.action, calibrate.plan, \
     calibrate.configure, calibrate.start, calibrate.acknowledge, calibrate.confirm, \
     calibrate.limits, calibrate.review, calibrate.stop, calibrate.abort, calibrate.state, \
-    calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, \
+    calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, calibrate.record, \
     calibrate.sensor.configure, calibrate.sensor.state, calibrate.sensor.acknowledge, \
     calibrate.sensor.confirm, calibrate.sensor.run, calibrate.sensor.interrupt, \
     calibrate.sensor.abort, calibrate.sensor.review, calibrate.sensor.results and \
@@ -1255,6 +1255,8 @@ pub struct Service {
     twr_notices: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::twr::run::Notice>>>,
     /// The connections with an Explorer display subscription.
     explorer_displays: std::sync::Mutex<HashMap<ConnId, explorer_methods::ExplorerDisplay>>,
+    /// What a station waits on while it arms ([`crate::arming`]).
+    arming_notices: std::sync::Mutex<Option<mpsc::UnboundedReceiver<Value>>>,
     /// Explorer runs' publishes, in order.
     explorer_notify:
         mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::explorer::view::ExplorerView>>,
@@ -1421,7 +1423,7 @@ impl Service {
         table
     }
 
-    pub fn with_options(opts: ServiceOptions) -> Arc<Service> {
+    pub fn with_options(mut opts: ServiceOptions) -> Arc<Service> {
         // The site's ceiling is the station's seat setting, read live, when the
         // service watches one (`RecordOptions::seat`); otherwise the seat is off.
         let site_ceiling: Arc<dyn SiteCeiling> = match &opts.record.seat {
@@ -1444,6 +1446,11 @@ impl Service {
         let (playback_notify, playback_notices) = mpsc::unbounded_channel();
         let (modal_test_notify, modal_test_notices) = mpsc::unbounded_channel();
         let (model_finder_notify, model_finder_notices) = mpsc::unbounded_channel();
+        let (arming_notify, arming_notices) = mpsc::unbounded_channel();
+        opts.scanner = Arc::new(crate::arming::Watched::new(
+            opts.scanner.clone(),
+            crate::arming::ArmingWatch::new(arming_notify),
+        ));
         let mut stations = Stations::new(opts.scanner.clone());
         stations.play_files_in_mixed_and_twr(opts.plant_file_in_mixed_and_twr);
         let stations = if opts.simulate {
@@ -1587,6 +1594,7 @@ impl Service {
             explorer_displays: std::sync::Mutex::new(HashMap::new()),
             explorer_notify,
             explorer_notices: std::sync::Mutex::new(Some(explorer_notices)),
+            arming_notices: std::sync::Mutex::new(Some(arming_notices)),
             recorder_displays: std::sync::Mutex::new(HashMap::new()),
             recorder_notify,
             recorder_notices: std::sync::Mutex::new(Some(recorder_notices)),
@@ -1881,6 +1889,15 @@ impl Service {
             tokio::spawn(async move {
                 while let Some((run_id, view)) = notices.recv().await {
                     svc.twr_changed(&run_id, &view).await;
+                }
+            });
+        }
+        let arming_notices = self.arming_notices.lock().ok().and_then(|mut n| n.take());
+        if let Some(mut notices) = arming_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some(waiting) = notices.recv().await {
+                    svc.emit("station.arming", waiting);
                 }
             });
         }
@@ -3032,6 +3049,7 @@ impl Service {
             "instrument.list" => Ok(self.instrument_list()),
             "instrument.read" => self.instrument_read(params),
             "instrument.action" => self.instrument_action(conn, params).await,
+            "calibrate.choices" => self.calibrate_choices().await,
             "calibrate.plan" => self.calibrate_plan(params).await,
             "calibrate.configure" => self.calibrate_configure(conn, params).await,
             "calibrate.start" => self.calibrate_start(conn).await,
@@ -3046,6 +3064,7 @@ impl Service {
             "calibrate.log" => self.calibrate_log(params).await,
             "calibrate.clear" => self.calibrate_clear(conn).await,
             "calibrate.records" => Ok(self.calibrate_records().await),
+            "calibrate.record" => self.calibrate_record(params),
             "calibrate.sensor.configure" => self.calibrate_sensor_configure(conn, params).await,
             "calibrate.sensor.state" => Ok(self.calibrate_sensor_state().await),
             "calibrate.sensor.acknowledge" => self.calibrate_sensor_acknowledge(conn, params).await,
@@ -3081,7 +3100,7 @@ impl Service {
             }
 
             "random.arm" => {
-                MethodError::only_params(params, &["override_ack"])?;
+                MethodError::only_params(params, &["override_ack", "above_spec_confirmed"])?;
                 self.random_arm(conn, params, false).await
             }
             "random.start" => self.random_arm(conn, params, true).await,
@@ -3258,7 +3277,7 @@ impl Service {
                 self.sine_profile_import(params).await
             }
             "sine.arm" => {
-                MethodError::only_params(params, &["override_ack"])?;
+                MethodError::only_params(params, &["override_ack", "above_spec_confirmed"])?;
                 self.sine_arm(conn, params, false).await
             }
             "sine.start" => self.sine_arm(conn, params, true).await,
@@ -4135,6 +4154,7 @@ impl Service {
             phase: "idle",
             mode: cfg.mode,
             levels_db: cfg.levels.iter().map(|l| l.0).collect(),
+            spec_scale_db: derived.scale.as_ref().map(|s| s.db),
             full_level_s: cfg.full_level_s,
             station: station_ref.clone(),
             grid: derived.grid.clone(),
@@ -4164,7 +4184,11 @@ impl Service {
             drive_psd: None,
             inputs: None,
             coherence: None,
+            frf: None,
+            review: None,
             limits: Arc::new(Vec::new()),
+            limit_holds: None,
+            history: None,
             level_s: None,
             streaming: false,
             record: None,
@@ -4263,6 +4287,7 @@ impl Service {
                     )),
                 }
             };
+        let above_spec_confirmed = above_spec_confirmed(params)?;
         let (run, ctx) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
@@ -4323,8 +4348,16 @@ impl Service {
                 }),
                 None => None,
             };
-            run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
-                .await?;
+            run.ask(
+                |reply| Cmd::Arm {
+                    ack,
+                    above_spec_confirmed,
+                    ctx,
+                    reply,
+                },
+                ARM_WAIT,
+            )
+            .await?;
         }
         Ok(view::state_json(Some(&run.view())))
     }
@@ -4811,6 +4844,18 @@ fn wrong_state(v: &RunView, verb: &str) -> MethodError {
         ),
     )
     .with_detail(json!({"state": v.state.name(), "phase": v.phase}))
+}
+
+/// The operator's word, on an arm, that the run is to go above its test spec.
+fn above_spec_confirmed(params: &Map<String, Value>) -> Result<bool, MethodError> {
+    match params.get("above_spec_confirmed") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(MethodError::bad_params(
+            "above_spec_confirmed",
+            "\"above_spec_confirmed\" is true or false.",
+        )),
+    }
 }
 
 fn table_invalid(report: &table::Report, what: &str) -> MethodError {

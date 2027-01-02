@@ -35,6 +35,9 @@ export const KIND_COLORS: Record<string, string> = {
 	predictions: '#c9822b',
 	article_model: '#0f9b8e',
 	run_log_extract: '#d2c14e',
+	component: '#8b7cf6',
+	region: '#1f77b4',
+	component_map: '#8b7cf6',
 	environment: '#4bb3fd',
 	derivation_record: '#d2c14e',
 	project: '#6e7681'
@@ -95,6 +98,9 @@ export const KIND_ORDER = [
 	'matched_modes',
 	'predictions',
 	'run_log_extract',
+	'component',
+	'region',
+	'component_map',
 	'environment',
 	'derivation_record',
 	'article_model',
@@ -301,6 +307,12 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 	run_log_extract: (c) => OBJECT_DRAW.report(c),
 	// a life: its events one after another along a line
 	environment: (c) => line([6, 50], [58, 50], c, 4) + rect(9, 30, 12, 20, c, 4, 90 / 255) + rect(26, 12, 12, 38, c, 4, 1) + rect(43, 24, 12, 26, c, 4, 90 / 255),
+	// a component: a box on its mounts, on the line of the structure that carries it
+	component: (c) => rect(16, 12, 32, 26, c, 5, 90 / 255, 3) + line([22, 38], [22, 52], c, 5) + line([42, 38], [42, 52], c, 5) + line([6, 54], [58, 54], c, 5),
+	// a region: some of the points, with a line drawn around them
+	region: (c) => rect(6, 10, 38, 44, c, 4, null, 12) + [[18, 24], [32, 32], [18, 42]].map((p) => dot(p as Point, 5, c)).join('') + dot([55, 18], 4, c, 130 / 255) + dot([55, 46], 4, c, 130 / 255),
+	// a map to a component: from the points of the gauges, by an arrow, to its box
+	component_map: (c) => [14, 32, 50].map((y) => dot([9, y], 5, c)).join('') + line([19, 32], [34, 32], c, 5) + polyline([[28, 25], [35, 32], [28, 39]], c, 5) + rect(42, 18, 16, 28, c, 5, 90 / 255, 2),
 	// a derivation: its steps in order, down to the one that made the specification
 	derivation_record: (c) => line([16, 14], [16, 50], c, 4) + [14, 32].map((y) => dot([16, y], 6, c)).join('') + rect(9, 43, 14, 14, c, 0, 1) + [14, 32, 50].map((y) => line([30, y], [56, y], c, 5)).join(''),
 	project: (c) => rect(12, 40, 40, 14, c, 4, 1, 3) + rect(12, 28, 40, 14, c, 4, 90 / 255, 3) + rect(12, 16, 40, 14, c, 4, 90 / 255, 3)
@@ -434,6 +446,9 @@ export function objectIcon(kind: string, banded = false): string {
 	if (banded && kind === 'specification') return 'octave_specification';
 	return kind;
 }
+
+/** What an icon is called where its shape may be new to a person. */
+export const ICON_WORDS: Record<string, string> = { component: 'Component', region: 'Region', component_map: 'Map to a component' };
 
 /** The markup of an object kind's icon, in its own color. */
 export function drawObject(key: string, badge = false, color?: string): string {

@@ -45,7 +45,7 @@ theme setting.
 | `src/hertzforge/` | Python | The `hertzforge` package: the analysis core, its readers and writers, reports, and the `hertzforge` command |
 | `src/hertzforge/service/` | Python | The analysis service: the core behind the protocol, started by `hertzforge serve` |
 | `schema/` | JSON | The protocol (`PROTOCOL.md`, `protocol.schema.json`) and golden frames every codec is tested against |
-| `crates/sds-control/` | Rust | The control service. Runs the tests on the simulator, on NI-DAQmx hardware, and on two experimental stations, the DT9837A and LAN-XI modules; it listens on loopback |
+| `crates/sds-control/` | Rust | The control service. Runs the tests on the simulator, on NI-DAQmx hardware, on a DT9837A, and on an experimental station, LAN-XI modules; it listens on loopback |
 | `crates/hertzforge-*/`, `modules/`, `abi/` | Rust, C header | The controller: control laws, the hardware abstraction with its simulator, NI-DAQmx, DT9837A and LAN-XI backends, and the module ABI |
 | `ui/` | TypeScript, Svelte 5 | The shell: workspaces, command palette, the viz kit, and panels built from operation descriptors |
 | `desktop/` | Rust | The desktop app: the shell in a window of its own, with both services and a bundled Python |
@@ -174,6 +174,7 @@ after a change to a screen or to what the control service answers.
 | [`docs/desktop-app.md`](docs/desktop-app.md) | The desktop app |
 | [`docs/agent-seat.md`](docs/agent-seat.md) | The agent seat setting: turning it on at the station, installing agent clients, the agent listener |
 | [`docs/client.md`](docs/client.md) | The command-line client and the Python library: the control and analysis services from scripts, every analysis operation by name |
+| [`docs/shell-layout.md`](docs/shell-layout.md) | How the shell is laid out: panes, cards and rows that fold, and how to add one |
 | [`docs/screens.md`](docs/screens.md) | Pictures of the app made from a script, for a guide or a paper |
 | [`docs/documentation.md`](docs/documentation.md) | Documentation and typing conventions for contributors |
 | [`docs/drive-path.md`](docs/drive-path.md) | The drive path: its invariants, its safety tests, and what a pull request that touches it carries |

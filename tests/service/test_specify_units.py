@@ -137,17 +137,21 @@ NO_UNIT = {
     'weights', 'averages', 'name', 'more', 'event', 'events', 'channels', 'channel', 'records',
     'more_records', 'dofs', 'dof', 'controls', 'test', 'note', 'notes', 'basis', 'title', 'by',
     'new_name', 'location', 'source', 'spectra', 'specification_records', 'frf_records', 'path',
-    'profiles_records', 'pass_conditions', 'control_law', 'axis', 'text', 'sources', 'segments',
+    'profiles_records', 'pass_conditions', 'control_law', 'axis', 'axes', 'text', 'sources', 'segments',
     'shared', 'scale_reason', 'salvage', 'said', 'rows', 'restore', 'reject', 'reason', 'reads',
     'produced', 'params', 'operation', 'match_gauges', 'ledger_path', 'folder', 'findings',
     # an article or a vehicle, by its name; how a test is started, and what judges it, in words
     'unit', 'start_mode', 'recipes',
     'clear', 'combine_events', 'coherence', 'finding', 'column', 'chosen', 'revises', 'paths',
     'candidates', 'before', 'accept_motions', 'why',
-    # whose acceptance it is, by name
-    'accepted_by',
-    # an object, by its name
-    'specification'}
+    # whose acceptance it is, by name; a line of the sheet's list, by its number or its words
+    'accepted_by', 'line',
+    # an object or a line of them, and channels, by their names
+    'specification', 'shapes', 'limited', 'watched',
+    # a point of a component, by its name, and points by their DOFs
+    'point', 'points',
+    # a share of the largest direction of a line
+    'truncation'}
 #: what a label writes where its text holds its own units
 WRITTEN = re.compile(r'\b(Hz|dB|s|seconds|degrees|octaves?|samples)\b|coherence')
 
@@ -257,6 +261,33 @@ def test_a_mass_is_typed_and_shown_in_pounds_under_the_inch_system(walk):
         assert understood(views)['Moving mass'] == '40 lb (18.14 kg)'
     held = walk.client.call('units.system', {})['quantities']['mass']
     assert (held['unit'], held['to_si']) == ('lb', pytest.approx(0.45359237))
+
+
+def test_a_components_mass_and_its_simulators_are_in_pounds_under_the_inch_system(walk):
+    walk.open(rnd.project.__wrapped__())
+    walk.client.call('units.system', {'name': INCHES})
+
+    def rows(views):
+        return {row['label']: row for row in views[0]['rows']}
+
+    # by hand: 40 lb x 0.45359237 kg/lb = 18.1437 kg, typed bare or with its unit
+    for name, typed in (('Bare', 40), ('Pounds', '40 lb'), ('Kilograms', '18.143695 kg')):
+        views = walk.look('declare_component', name=name, interface_points='0, 0, 0 m', mass=typed)
+        assert understood(views)['Mass'] == '40 lb (18.14 kg)'
+        assert (rows(views)['Mass']['value'], rows(views)['Mass']['unit']) == (pytest.approx(40.0), 'lb')
+    views = walk.look('state_stood', component='Bare', environment='Life', event='Cruise',
+                      source='Flight 1', stood='mass_simulator', stand_in_mass=30)
+    assert understood(views)['Mass of the simulator'] == '30 lb (13.61 kg)'
+    path = walk.folder / 'Masses.hforge'
+    walk.client.call('project.save', {'path': str(path)})
+    held = Project.open(path)
+    assert [held[name].mass_kg for name in ('Bare', 'Pounds', 'Kilograms')] == [
+        pytest.approx(18.143695)] * 3
+    assert held['Bare'].stood[0]['mass_kg'] == pytest.approx(30 * 0.45359237)
+    # the same number under the first system is kilograms
+    walk.client.call('units.system', {'name': SI})
+    views = walk.look('declare_component', name='Kilos', interface_points='0, 0, 0 m', mass=40)
+    assert (rows(views)['Mass']['value'], rows(views)['Mass']['unit']) == (40.0, 'kg')
 
 
 @pytest.mark.parametrize('name', display_units.systems())

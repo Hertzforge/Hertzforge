@@ -15,6 +15,7 @@
 	import { MARKER_WORDS, TRACE_COLORS } from '$lib/viz/roles';
 	import { withType } from './display';
 	import { stepIndex } from './keys';
+	import { secondsWords, windowProblem } from './window';
 	import type { AxisDisplay, CursorMode, Dash, HoldMode, LineFamily, Marker, PartChoice, PlotDisplay, PlotPanelSpec, PlotType, TraceStyle } from './types';
 
 	interface Props {
@@ -36,6 +37,7 @@
 	const type = $derived(types.find((t) => t.id === spec.quantity) ?? null);
 	const time = $derived(type?.time ?? false);
 	const numbers = $derived(type?.group === 'numbers');
+	const spectrogram = $derived(type?.spectrogram ?? false);
 	const uid = `po-${Math.random().toString(36).slice(2, 8)}`;
 
 	type Section = 'data' | 'axes' | 'display' | 'cursors' | 'hold' | 'export';
@@ -44,9 +46,9 @@
 			[
 				['data', 'Data', true],
 				['axes', 'Axes', !numbers],
-				['display', 'Display', !numbers],
-				['cursors', 'Cursors', !numbers],
-				['hold', 'Hold', !numbers && !time],
+				['display', 'Display', !numbers && !spectrogram],
+				['cursors', 'Cursors', !numbers && !spectrogram],
+				['hold', 'Hold', !numbers && !time && !spectrogram],
 				['export', 'Export', true]
 			] as [Section, string, boolean][]
 		).filter(([, , on]) => on)
@@ -158,6 +160,21 @@
 	function setRange(k: 'x' | 'y', range: AxisDisplay['range']) {
 		// held takes the range on screen now; the plot fills it in
 		setAxis(k, range === 'held' ? { range, min: null, max: null } : { range });
+	}
+
+	const win = $derived(type?.window ?? null);
+	/** The time shown: a choice of the list, or one typed. */
+	const shownS = $derived(d.window_s ?? (win && typeof win.unasked === 'number' ? win.unasked : null));
+	let typing = $state(false);
+	let typed = $state('');
+	const typedProblem = $derived(typing && win ? windowProblem(win, typed) : null);
+	function chooseWindow(v: string) {
+		typing = v === 'other';
+		if (typing) typed = shownS === null ? '' : String(shownS);
+		else setD({ window_s: v === 'null' ? null : Number(v) });
+	}
+	function commitTyped() {
+		if (win && !windowProblem(win, typed)) setD({ window_s: Number(typed) });
 	}
 
 	const WINDOWS: [number | null, string][] = [
@@ -362,7 +379,7 @@
 						{/each}
 					</ul>
 				{/if}
-				{#if !time}
+				{#if !time && !spectrogram}
 					{@render seg(
 						'Panes',
 						[
@@ -374,7 +391,39 @@
 					)}
 				{/if}
 			{/if}
-			{#if time}
+			{#if spectrogram}
+				{@render seg(
+					'Draw As',
+					[
+						['map', 'Scrolling Map'],
+						['waterfall', 'Waterfall'],
+						['surface', '3D']
+					],
+					d.spectrogramAs,
+					(v) => setD({ spectrogramAs: v }),
+					'plot-options-spectrogram'
+				)}
+			{/if}
+			{#if win}
+				<div class="row">
+					<label class="lbl" for="{uid}-last">Show Last</label>
+					<div class="col">
+						<select id="{uid}-last" class="field sm narrow" value={typing ? 'other' : String(shownS)} onchange={(e) => chooseWindow(e.currentTarget.value)} data-testid="plot-options-last">
+							{#if typeof win.unasked === 'string'}<option value="null">{win.unasked}</option>{/if}
+							{#each win.choices as s (s)}<option value={String(s)}>{secondsWords(s)}</option>{/each}
+							{#if shownS !== null && !win.choices.includes(shownS)}<option value={String(shownS)}>{secondsWords(shownS)}</option>{/if}
+							<option value="other">Other</option>
+						</select>
+						{#if typing}
+							<div class="pair">
+								<input class="field sm num" aria-label="Seconds shown" bind:value={typed} onchange={commitTyped} aria-invalid={typedProblem !== null} data-testid="plot-options-last-typed" />
+								<span class="to">s</span>
+							</div>
+							{#if typedProblem}<p class="help warn">{typedProblem}</p>{/if}
+						{/if}
+					</div>
+				</div>
+			{:else if time}
 				<div class="row">
 					<label class="lbl" for="{uid}-points">Points</label>
 					<select id="{uid}-points" class="field sm narrow" value={spec.points} onchange={(e) => set({ points: Number(e.currentTarget.value) })}>
@@ -389,7 +438,7 @@
 			</div>
 		{:else if open === 'axes'}
 			{#each ['x', 'y'] as const as k (k)}
-				<h4 class="sub">{k === 'x' ? 'X Axis' : 'Y Axis'}</h4>
+				<h4 class="sub">{k === 'x' ? 'X Axis' : spectrogram ? 'Level' : 'Y Axis'}</h4>
 				{@render seg(
 					'Scale',
 					[
@@ -405,7 +454,7 @@
 					'Range',
 					[
 						['auto', 'Auto'],
-						...(k === 'x' && !time ? [['band', 'Band'] as ['band', string]] : []),
+						...(k === 'x' && !time && !spectrogram ? [['band', 'Band'] as ['band', string]] : []),
 						['fixed', 'Fixed'],
 						['held', 'Held']
 					],
@@ -435,7 +484,7 @@
 						</div>
 					</div>
 				{/if}
-				{#if k === 'x' && time}
+				{#if k === 'x' && time && !win}
 					<div class="row">
 						<label class="lbl" for="{uid}-window">Window</label>
 						<select id="{uid}-window" class="field sm narrow" value={String(d.window_s)} onchange={(e) => setD({ window_s: e.currentTarget.value === 'null' ? null : Number(e.currentTarget.value) })} data-testid="plot-options-window">
@@ -452,6 +501,7 @@
 						</select>
 					</div>
 				{/if}
+				{#if !spectrogram}
 				<div class="row">
 					<label class="lbl" for="{uid}-{k}-label">Label</label>
 					<input id="{uid}-{k}-label" class="field sm" value={d[k].label ?? ''} placeholder="As sent" onchange={(e) => setAxis(k, { label: e.currentTarget.value.trim() || null })} />
@@ -466,6 +516,7 @@
 					d[k].ticks,
 					(v) => setAxis(k, { ticks: v })
 				)}
+				{/if}
 			{/each}
 		{:else if open === 'display'}
 			{@render seg(

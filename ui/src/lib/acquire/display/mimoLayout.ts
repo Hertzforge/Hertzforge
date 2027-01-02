@@ -48,6 +48,7 @@ export const DEFAULT_POINTS = 1024;
 /** Every MIMO quantity, in the order a chooser offers them. */
 export const MIMO_QUANTITY_ORDER: MimoQuantity[] = [
 	'psd',
+	'control_error',
 	'coh',
 	'phase',
 	'csd_mag',
@@ -75,6 +76,7 @@ export const MIMO_QUANTITY_ORDER: MimoQuantity[] = [
 
 export const MIMO_QUANTITY_WORDS: Record<MimoQuantity, string> = {
 	psd: 'Control Spectrum',
+	control_error: 'Control Error',
 	coh: 'Coherence',
 	phase: 'Phase',
 	csd_mag: 'Cross Spectrum',
@@ -106,6 +108,7 @@ export const MIMO_QUANTITY_WORDS: Record<MimoQuantity, string> = {
  */
 export const SELECTOR_KINDS: Record<MimoQuantity, SelectorKind[]> = {
 	psd: ['index', 'diagonal'],
+	control_error: ['diagonal', 'index'],
 	coh: ['pair'],
 	phase: ['pair'],
 	csd_mag: ['pair'],
@@ -345,12 +348,13 @@ export function readMimoPlot(v: unknown): MimoPlotSpec | null {
  * holds its own choices (the grid's window, the heatmap's mode, the pair a plant plot shows); the
  * plots it subscribes to follow from those choices and its size on screen.
  */
-export type MimoPageKind = 'grid' | 'heatmap' | 'spread' | 'plant' | 'geometry';
+export type MimoPageKind = 'grid' | 'error' | 'heatmap' | 'spread' | 'plant' | 'geometry';
 
-export const MIMO_PAGE_KINDS: MimoPageKind[] = ['grid', 'heatmap', 'spread', 'plant', 'geometry'];
+export const MIMO_PAGE_KINDS: MimoPageKind[] = ['grid', 'error', 'heatmap', 'spread', 'plant', 'geometry'];
 
 export const MIMO_PAGE_WORDS: Record<MimoPageKind, string> = {
 	grid: 'Matrix Grid',
+	error: 'Control Error',
 	heatmap: 'Error Heatmap',
 	spread: 'Error Spread',
 	plant: 'Drives and FRF',
@@ -390,7 +394,7 @@ export const MIMO_DEFAULT_RATE = 5;
 export const MAX_MIMO_PAGES = 12;
 
 /**
- * The MIMO Random pages until the operator changes them: the five views, one page each. On one
+ * The MIMO Random pages until the operator changes them: the six views, one page each. On one
  * monitor the window opens on the error heatmap, the overview of every control at once. On two,
  * the main window opens on the matrix grid and the second on the heatmap, so the overview stays
  * up while the grid is worked; a third and fourth monitor take the drives and FRF page and the
@@ -400,11 +404,12 @@ export function defaultMimoLayout(monitors = 1): MimoWindows {
 	const layout: MimoLayout = {
 		version: 1,
 		rate: MIMO_DEFAULT_RATE,
-		serial: 5,
+		serial: 6,
 		dock: defaultDock(MIMO_CARDS),
 		pages: [
 			{ id: 'mp-1', name: MIMO_PAGE_WORDS.heatmap, kind: 'heatmap', settings: {} },
 			{ id: 'mp-2', name: MIMO_PAGE_WORDS.grid, kind: 'grid', settings: {} },
+			{ id: 'mp-6', name: MIMO_PAGE_WORDS.error, kind: 'error', settings: {} },
 			{ id: 'mp-3', name: MIMO_PAGE_WORDS.plant, kind: 'plant', settings: {} },
 			{ id: 'mp-4', name: MIMO_PAGE_WORDS.geometry, kind: 'geometry', settings: {} },
 			{ id: 'mp-5', name: MIMO_PAGE_WORDS.spread, kind: 'spread', settings: {} }

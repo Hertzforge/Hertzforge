@@ -22,8 +22,7 @@
 	const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 </script>
 
-<aside class="aq-panel summary" aria-label="Setup summary" data-testid="mmix-summary">
-	<h2>Summary</h2>
+<div class="summary" data-testid="mmix-summary">
 	<dl>
 		<div><dt>Shape</dt><dd data-testid="mmix-summary-shape">{plural(d.controls.length, 'control', 'controls')} by {plural(d.drives.length, 'drive', 'drives')}{d.limits.length ? `, ${plural(d.limits.length, 'limit', 'limits')}` : ''}</dd></div>
 		<div><dt>Parts</dt><dd>The floor, {plural(d.tones.length, 'tone', 'tones')}, {plural(d.bands.length, 'narrowband', 'narrowbands')}</dd></div>
@@ -56,20 +55,9 @@
 			<p class="aq-small aq-muted">{mm.pending}</p>
 		{/if}
 	</div>
-</aside>
+</div>
 
 <style>
-	.summary {
-		position: sticky;
-		top: 0;
-	}
-
-	h2 {
-		margin-bottom: var(--sp-2);
-		font-size: var(--text-md);
-		font-weight: var(--weight-strong);
-	}
-
 	h3 {
 		margin: var(--sp-3) 0 var(--sp-1);
 		font-size: var(--text-sm);

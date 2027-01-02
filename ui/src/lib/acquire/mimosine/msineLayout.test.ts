@@ -10,6 +10,7 @@ import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ChannelRow, View } from '$lib/protocol/types';
 import { pulseSubscription } from '../pulse/pulseScreen';
 import type { PlotPanel } from '../screen/screen.svelte';
+import { readScreen } from '../screen/layout';
 import { AcquireState } from '../store.svelte';
 import { TEST_TYPES, TestTypeView } from '../testTypes.svelte';
 import { readConfig } from '$lib/app/config';
@@ -43,14 +44,23 @@ const until = async (cond: () => boolean, ms = 8000) => {
 describe('the MIMO Sine run screen', () => {
 	it('offers every quantity the service draws, with a channel choice where the service takes one', () => {
 		expect(MSINE_PLOT_TYPES.map((t) => t.id)).toEqual([...MSINE_QUANTITIES]);
-		expect(MSINE_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['control', 'phase', 'limit', 'time', 'identification']);
+		expect(MSINE_PLOT_TYPES.filter((t) => t.channels).map((t) => t.id)).toEqual(['control', 'control_error', 'phase', 'limit', 'time', 'identification']);
 		expect(MSINE_PLOT_TYPES.filter((t) => t.time).map((t) => t.id)).toEqual(['time']);
 	});
 
 	it('opens on its first pages, each a page of its quantities', () => {
 		const layout = MSINE_HOOKS.defaultLayout(1.6);
-		expect(layout.pages.map((p) => p.name)).toEqual(['Controls', 'Error', 'Limits', 'Drives', 'Identification', 'Law']);
+		expect(layout.pages.map((p) => p.name)).toEqual(['Controls', 'Control Error', 'Limits', 'Drives', 'Identification', 'Law']);
 		expect(layout.pages[0].panels.map((p) => (p.kind === 'plot' ? p.plot.quantity : p.kind))).toEqual(['control', 'phase']);
+	});
+
+	it("opens a saved screen's Error plot as Control Error, as it was set", () => {
+		const layout = MSINE_HOOKS.defaultLayout(1.6);
+		const saved = JSON.parse(JSON.stringify(layout).replaceAll('"control_error"', '"error"'));
+		saved.pages[1].panels[0].plot.title = 'Bench Error';
+		const read = readScreen(saved, { types: MSINE_PLOT_TYPES, cards: MSINE_HOOKS.cards });
+		const p = read?.pages[1].panels[0];
+		expect(p?.kind === 'plot' && [p.plot.quantity, p.plot.title]).toEqual(['control_error', 'Bench Error']);
 	});
 
 	it('asks for a channel list or every channel, and a point count on the time history only', () => {

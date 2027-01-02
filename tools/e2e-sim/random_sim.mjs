@@ -42,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { bothTabs, freePort, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -308,19 +308,20 @@ try {
 	check('chooser keyboard: End, Home and the arrows move across the sections', atEnd === 'model_finder' && atHome === 'random' && across === 'mimo_random' && back === 'twr', `End ${atEnd}, Home ${atHome}, right of TWR ${across}, back ${back}`);
 	await shot(a, '00-test-type-chooser');
 
-	// The workspace rail minimizes, giving the workspace the width, and stays so across a reload.
-	const railWidth = (p) => p.evaluate(() => document.querySelector('.rail')?.getBoundingClientRect().width ?? 0);
+	// The package menu folds to its icons, giving the workspace the width, and stays so across a reload.
+	const railWidth = (p) => p.evaluate(() => document.querySelector('[data-testid="package-menu"]')?.getBoundingClientRect().width ?? 0);
 	const wideBefore = await a.evaluate(() => document.querySelector('.workspace')?.getBoundingClientRect().width ?? 0);
 	const railBefore = await railWidth(a);
-	await tid(a, 'rail-toggle').click();
+	await tid(a, 'pane-fold-menu').click();
 	const railGone = await railWidth(a);
 	const wideAfter = await a.evaluate(() => document.querySelector('.workspace')?.getBoundingClientRect().width ?? 0);
 	await a.reload();
 	await chooser(a, 'the chooser after a reload');
-	const keptGone = (await railWidth(a)) === 0 && (await tid(a, 'rail-toggle').getAttribute('aria-expanded')) === 'false';
-	check('the rail minimizes, the workspace takes its width, and it stays minimized across a reload', railBefore > 0 && railGone === 0 && wideAfter > wideBefore && keptGone, `rail ${railBefore} to ${railGone} px, workspace ${wideBefore} to ${wideAfter} px, after reload ${keptGone ? 'still minimized' : 'shown'}`);
-	await tid(a, 'rail-toggle').click();
-	check('the rail comes back', (await railWidth(a)) === railBefore);
+	const kept = (await railWidth(a)) === railGone && (await tid(a, 'pane-open-menu').getAttribute('aria-expanded')) === 'false';
+	const icons = await a.locator('[data-testid="package-menu"] [data-testid^="rail-"]').evaluateAll((all) => all.length && all.every((b) => b.getBoundingClientRect().width >= 24 && b.getAttribute('aria-label')));
+	check('the menu folds to its icons, each still there and named, the workspace takes the width, and it stays folded across a reload', railGone > 0 && railGone <= 48 && wideAfter - wideBefore === railBefore - railGone && kept && icons, `menu ${railBefore} to ${railGone} px, workspace ${wideBefore} to ${wideAfter} px, after reload ${kept ? 'still folded' : 'open'}`);
+	await tid(a, 'pane-open-menu').click();
+	check('the menu opens again', (await railWidth(a)) === railBefore);
 	await tid(a, 'test-type-random').click();
 	await until(a, 'the shell to connect', async (p) => (await roleOf(p)) === 'observer');
 	check('a new screen starts as an observer', (await roleOf(a)) === 'observer');
@@ -343,12 +344,14 @@ try {
 
 	// Channel table: one control input (1 g reads as 1 V, abort at 1.0 g), one drive (1 V range).
 	// A row for each of the simulator's eight inputs and its output: the service's control and drive rows on, the rest off.
-	const shown = await a.locator('[data-testid^="channel-row-"]').count();
-	const on = await a.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => e.checked));
-	check('channel table: a row per simulator channel, the control and drive rows on', shown === 9 && on.join() === [true, true, ...Array(7).fill(false)].join(), `${shown} rows, on ${on.join()}`);
+	// inputs and outputs are on tabs of their own, and the rows keep their channel numbers
+	const on = await bothTabs(a, (p) => p.locator('[data-testid^="channel-on-"]').evaluateAll((els) => els.map((e) => `${e.dataset.testid.replace('channel-on-', '')}:${e.checked}`)));
+	check('channel table: eight inputs and one output, the control and drive rows on', on.join() === ['0:true', ...[2, 3, 4, 5, 6, 7, 8].map((i) => `${i}:false`), '1:true'].join(), on.join());
 	await fill(a, '#ch-0-sens', 1000);
 	await fill(a, '#ch-0-range', 5);
+	await showRow(a, 'channel-on-1');
 	await fill(a, '#ch-1-range', 1);
+	await showRow(a, 'channel-more-0');
 	await tid(a, 'channel-more-0').click();
 	const abortOff = a.locator('.nf', { has: a.locator('#ch-0-ab-g') }).locator('input[type="checkbox"]');
 	if (await abortOff.isChecked()) await abortOff.uncheck();
@@ -377,13 +380,16 @@ try {
 	await tid(a, 'bp-1-psd').click();
 	await fill(a, '#bp-1-f', 2000);
 	await fill(a, '#bp-1-v', PSD);
-	await fill(a, '#acq-fs', 12800);
+	await a.locator('#acq-fs').selectOption('12800');
 	await a.locator('#acq-npts').selectOption('2048');
 	await fill(a, '#acq-navg', 8);
 	await tab(a, 'schedule');
 	await tid(a, 'schedule-auto').click();
 	await fill(a, '#lv-0-dw', 10);
 	await fill(a, '#lv-1-dw', 10);
+	// the default schedule's other two levels, short ones
+	await fill(a, '#lv-2-dw', 3);
+	await fill(a, '#lv-3-dw', 3);
 	await fill(a, '#lv-full', 30);
 
 	// The limits and control sections: drive ceiling 0.3 V rms, abort 0.33, clip at 3 sigma,
@@ -556,18 +562,18 @@ try {
 	const newPlot = await a.locator('[data-testid="page-view"] [data-plot]').first().getAttribute('data-plot');
 	await until(a, 'the drive plot on the new page', async (p) => (await panes(p, newPlot)) === 1);
 	const pagesNow = await pageNames(a);
-	check('pages: renamed, and a new one with a plot of its own, in the page tabs', pagesNow.join('|') === 'Control|Limits|All Inputs|Drive Detail', pagesNow.join(', '));
+	check('pages: renamed, and a new one with a plot of its own, in the page tabs', pagesNow.join('|') === 'Control|Limits|All Inputs|System ID|Drive Detail', pagesNow.join(', '));
 	await shot(a, '05d-new-page-with-a-plot');
 	await pageMenu(a, 'page-remove');
-	await until(a, 'the page removed', async (p) => (await pageNames(p)).length === 3);
+	await until(a, 'the page removed', async (p) => (await pageNames(p)).length === 4);
 	await choosePage(a, 'Control');
 	check('the page removed; the run carries on', (await stateOf(a)) === 'running' && (await serviceCall(servicePort, 'random.state')).run_id === runId);
 
-	// The rail minimized during the run gives the plots the screen.
-	await tid(a, 'rail-toggle').click();
+	// The menu folded during the run gives the plots the screen.
+	await tid(a, 'pane-fold-menu').click();
 	await a.waitForTimeout(800);
-	await shot(a, '05e-rail-minimized-during-run');
-	await tid(a, 'rail-toggle').click();
+	await shot(a, '05e-menu-folded-during-run');
+	await tid(a, 'pane-open-menu').click();
 
 	// The manual ladder: step the level.
 	check('Manual ladder: the level steps are offered while driving', (await tid(a, 'level-up').getAttribute('aria-disabled')) === 'false');

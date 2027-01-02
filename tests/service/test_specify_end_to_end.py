@@ -303,7 +303,12 @@ def screened(walk, agent=False):
     walk.do('screen_data')
     raised = [row for row in walk.open_findings('Blocks issue') if row['Stage'] == 'Screen'
               and 'An agent chose' not in row['Finding']]
-    assert [row['Finding'].split(' (')[0] for row in raised] == ['Spikes', 'High kurtosis']
+    assert not raised, 'what a screen finds of the data is a caution'
+
+    def cautions():
+        return [row['Finding'].split(' (')[0] for row in walk.open_findings('Needs a look')]
+
+    assert sorted(cautions()) == ['Clipping', 'High kurtosis', 'Lost samples', 'Spikes']
     lost = tables(walk.look('screen_findings', data='Flight 2 Screened'))
     assert [(row['What'], row['State']) for row in lost['Found in Flight 2 Screened']] == [
         ('Lost samples', 'In force'), ('Clipping', 'In force')]
@@ -313,7 +318,8 @@ def screened(walk, agent=False):
             walk.do('apply_finding_action', **settle)
     else:
         walk.do('apply_finding_action', **settle)
-        assert not walk.open_findings()
+        assert sorted(cautions()) == ['Clipping', 'Lost samples'], 'what the defaults took out'
+        assert not walk.open_findings('Blocks issue')
     made, views = walk.do('reduce_data')
     shares = {row['Record']: float(row['Share used [%]']) for row in tables(views)['Reduced']}
     assert shares['Model Screened'] == 100.0
@@ -328,13 +334,14 @@ def test_random_from_three_records_of_two_classes(walk):
     walk.open(flights()).begin('random', WEIGHED, occurrences=10)
     limit = screened(walk)
     # the stretch that clipped was three times as loud, and is in no frame of its flight's average
-    low, counted = walk.open_findings()
+    screens = [row for row in walk.open_findings() if row['Stage'] == 'Screen']
+    low, counted = [row for row in walk.open_findings() if row not in screens]
     assert low['Finding'].startswith('Losses follow the level (Flight 2 Screened')
     assert counted['Finding'].startswith('Fewer records than the limit needs')
     profile, _views = walk.do('shape_profile', limit=limit, max_breakpoints=12, keep=True)
     made, _views = walk.do('add_margin', specification=profile, preset='nasa_acceptance')
     over = [row for row in walk.open_findings() if row['Stage'] == 'Shape']
-    for row in (low, counted, *over):
+    for row in (*screens, low, counted, *over):
         assert row['Can be accepted'] == 'Yes'
         walk.accept(row['Finding'])
     missing, = walk.open_findings()
@@ -485,10 +492,12 @@ def test_replication_of_one_record_that_is_not_gaussian(walk):
     assert any(row['Finding'].startswith('High kurtosis') for row in walk.open_findings('Note'))
     assert not any(row['Finding'].startswith('High kurtosis')
                    for row in walk.open_findings('Blocks issue'))
-    for row in walk.open_findings('Blocks issue'):             # their steep edges read as spikes
+    edges = walk.open_findings('Needs a look')
+    assert edges, 'their steep edges read as spikes'
+    for row in edges:
         number = re.search(r'finding (\d+) of', str(row))
         walk.do('apply_finding_action', data='Run Screened', findings=number[1], action='keep')
-    assert not walk.open_findings('Blocks issue')
+    assert not walk.open_findings('Needs a look') and not walk.open_findings('Blocks issue')
     made, views = walk.do('replication_reference', source='Run Screened', trim='2-12',
                           taper_s=1.0, high_pass=10.0, at_rest=True)
     was, now = (float(each) for each in re.findall(

@@ -45,17 +45,18 @@ describe('pages', () => {
 	it('adds, renames, orders and removes pages; the last one stays', () => {
 		const s = screen();
 		const id = s.addPage() as string;
-		expect([s.pageId, s.page.name, s.page.panels]).toEqual([id, 'Page 4', []]);
+		expect([s.pageId, s.page.name, s.page.panels]).toEqual([id, 'Page 5', []]);
 		expect(s.renamePage(id, '  ')).toBe(false);
 		expect(s.renamePage(id, '  Drive   Detail ')).toBe(true);
 		expect(s.page.name).toBe('Drive Detail');
 		s.movePage(id, -1);
-		expect(s.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Drive Detail', 'Responses']);
+		s.movePage(id, -1);
+		expect(s.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Drive Detail', 'Responses', 'System ID']);
 		expect(s.removePage(id)).toBe(true);
 		expect(s.pageId).toBe('pg-2');
 		for (const p of [...s.pages].slice(1)) s.removePage(p.id);
 		expect(s.removePage(s.pages[0].id)).toBe(false);
-		expect(s.pages.map((p) => p.name)).toEqual(['Control']);
+		expect(s.pages.map((p) => p.name)).toEqual(['Control', 'System ID']);
 	});
 
 	it('changes a page to a finer or coarser grid, each panel keeping its share', () => {
@@ -90,12 +91,37 @@ describe('panels', () => {
 		expect(s.plot(a)?.quantity).toBe('time');
 		const b = s.addPlot('coherence') as string;
 		expect(cells(s)).toEqual([
-			['pl-3', 0, 0, 6, 6],
-			[a, 6, 0, 6, 6],
-			[b, 0, 6, 12, 6]
+			['pl-3', 0, 0, 12, 4],
+			[a, 0, 4, 12, 4],
+			[b, 0, 8, 12, 4]
 		]);
 		expect(fits(s.page.panels, 12, 12)).toBe(true);
 		expect(s.addPlot('sound')).toBeNull();
+		// Side by side or in one column when asked, and not where the grid has no room for it.
+		expect(s.arrangeIn('row')).toBe(true);
+		expect(cells(s).map((c) => c.slice(1))).toEqual([
+			[0, 0, 4, 12],
+			[4, 0, 4, 12],
+			[8, 0, 4, 12]
+		]);
+		expect(s.arrangeIn('column')).toBe(true);
+		expect(cells(s).map((c) => c.slice(1))).toEqual([
+			[0, 0, 12, 4],
+			[0, 4, 12, 4],
+			[0, 8, 12, 4]
+		]);
+		expect(s.arrangeIn('row', 'no page')).toBe(false);
+	});
+
+	it('stacks a second plot under the first on a wide page', () => {
+		const s = screen();
+		s.aspect = 2.4;
+		s.selectPage('pg-2');
+		const a = s.addPlot('time') as string;
+		expect(cells(s)).toEqual([
+			['pl-3', 0, 0, 12, 6],
+			[a, 0, 6, 12, 6]
+		]);
 	});
 
 	it('moves, resizes and steps panels, refusing what has no room', () => {
@@ -169,7 +195,7 @@ describe('the dock', () => {
 		const s = screen();
 		s.moveCard('log', 0);
 		s.moveCard('run', 99);
-		expect(s.dock.cards.map((c) => c.kind)).toEqual(['log', 'level', 'readings', 'inputs', 'run']);
+		expect(s.dock.cards.map((c) => c.kind)).toEqual(['log', 'level', 'readings', 'inputs', 'review', 'run']);
 		s.setCardOpen('inputs', false);
 		s.showCard('readings', false);
 		expect(s.dock.cards.map((c) => [c.kind, c.open, c.shown])).toEqual([
@@ -177,6 +203,7 @@ describe('the dock', () => {
 			['level', true, true],
 			['readings', true, false],
 			['inputs', false, true],
+			['review', true, false],
 			['run', true, true]
 		]);
 		expect(s.cardInView('readings')).toBe(false);
@@ -218,7 +245,7 @@ describe('keeping the layout', () => {
 		const s = screen(storage);
 		const stop = s.watch();
 		await effects();
-		expect(s.pages.map((p) => p.name)).toEqual(['Control', 'Old Limits', 'Responses']);
+		expect(s.pages.map((p) => p.name)).toEqual(['Control', 'Old Limits', 'Responses', 'System ID']);
 		const kept = storage.getItem(screenKey('random', 'Bench'));
 		expect(kept).toBe(toSaved(s.layout));
 		expect(storage.getItem(lastScreenKey('random'))).toBe(kept);
@@ -250,7 +277,7 @@ describe('keeping the layout', () => {
 		const fresh = screen(memoryStorage());
 		const stop2 = fresh.watch();
 		await effects();
-		expect(fresh.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses']);
+		expect(fresh.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses', 'System ID']);
 		stop2();
 	});
 });
@@ -264,7 +291,7 @@ describe('a kept layout that cannot be read', () => {
 			const first = screen(storage);
 			const stop = first.watch();
 			await effects();
-			expect(first.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses']);
+			expect(first.pages.map((p) => p.name)).toEqual(['Control', 'Limits', 'Responses', 'System ID']);
 			expect(first.notice).toBe(LOST_LAYOUT);
 			stop();
 			const second = screen(storage);

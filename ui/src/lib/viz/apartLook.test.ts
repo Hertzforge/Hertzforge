@@ -23,6 +23,9 @@ describe('curves told apart without color', () => {
 		// the class's own theme color, not the ramp's dark end
 		expect(out.styles.every((s) => s?.offRamp && s.colorVar)).toBe(true);
 		expect(markWords(marks.C)).toBe('MODEL prediction, simulated');
+		expect(markWords({ ...marks.C, reached: 'expanded through mode shapes' })).toBe('MODEL prediction, simulated, expanded through mode shapes');
+		// one a map to a component gave is no model's record: its routes say what gave each band
+		expect(markWords({ ...marks.C, tag: 'mapped', reached: 'reached by a rigid-body map, a measured map' })).toBe('MAPPED, simulated, reached by a rigid-body map, a measured map');
 	});
 
 	it('gives no two curves the same look: sources of one class, and the limit and profile over them', () => {

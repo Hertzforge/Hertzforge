@@ -5,10 +5,11 @@
  * service's, and nothing here computes one beyond placing two of them side by side.
  */
 
-import type { SineConfig, SineLawFaultReason, SineLiveHead, SineOutcome, SinePhase, SineState, SineTest, SineTrip } from '$lib/protocol/sine';
-import type { Status } from '$lib/protocol/types';
+import type { SineConfig, SineDirection, SineLawFaultReason, SineLiveHead, SineOutcome, SinePath, SinePhase, SineRungFor, SineState, SineTest, SineTracking, SineTrip } from '$lib/protocol/sine';
+import type { LadderMode, Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 import { db, type LevelStatus } from '../words';
+import type { SineSavedEnd } from './sineSetup';
 
 export const SINE_OUTCOME_WORDS: Record<SineOutcome, string> = {
 	completed: 'Completed',
@@ -171,6 +172,7 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	if (phase === 'coherence_gate') return { mark: 'identify', text: 'Checking the coherence', tone: 'info' };
 	const freq = s?.frequency_hz ?? f?.frequency_hz ?? null;
 	if (s?.held ?? f?.held) return { mark: 'hold', text: `Holding at ${hz(freq)}`, tone: 'info' };
+	if (s?.returning) return { mark: 'ramp', text: 'Between sweeps: going back to the start, undriven', tone: 'info' };
 	if (s?.notch ?? f?.notch) return { mark: 'control', text: limitingWords(limitChannelsOf(config)), tone: 'warn' };
 	const level = f?.level_db ?? s?.level_db ?? null;
 	const commanded = s?.level_db ?? f?.commanded_db ?? null;
@@ -189,13 +191,48 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	return { mark: 'control', text: `Controlling at ${hz(freq)} ${atLevel}`, tone: 'pass' };
 }
 
+/** The ways a level's sweeps go, in words: "Up, down, up, down". `before` sweeps of the run came first. */
+export function pathWords(path: SinePath, sweeps: number, first: SineDirection, before = 0): string {
+	if (!(Number.isInteger(sweeps) && sweeps >= 1 && Number.isInteger(before))) return '-';
+	if (path !== 'up_down') {
+		const way = path === 'every_up' ? 'Up' : 'Down';
+		return sweeps === 1 ? way : `${way}, ${sweeps} times`;
+	}
+	const up = (k: number) => ((before + k) % 2 === 0) === (first === 'up');
+	const way = (k: number) => (up(k) ? 'up' : 'down');
+	const words = sweeps <= 4 ? Array.from({ length: sweeps }, (_, k) => way(k)).join(', ') : `${way(0)} and ${way(1)}, ${Math.floor(sweeps / 2)} times${sweeps % 2 ? `, then ${way(0)}` : ''}`;
+	return words[0].toUpperCase() + words.slice(1);
+}
+
+/** The schedule's test time, or what ends the run where it has none. */
+export function testTimeWords(test_s: number | null, mode: LadderMode): string {
+	if (test_s !== null) return `${num(test_s)} s`;
+	return mode === 'manual' ? 'Until you stop it' : 'Not known in advance';
+}
+
+/** The end a setup was saved with: "This setup was saved with an end of its own: after 900 s of test time." */
+export function savedEndWords(saved: SineSavedEnd): string {
+	const e = (saved.end ?? {}) as { sweeps?: number | null; duration_s?: number | null; seconds?: number; cycles?: number };
+	const ends = [
+		e.sweeps != null ? `${e.sweeps} ${e.sweeps === 1 ? 'sweep' : 'sweeps'}` : null,
+		e.duration_s != null ? `${num(e.duration_s)} s of test time` : null,
+		e.seconds != null ? `${num(e.seconds)} s` : null,
+		e.cycles != null ? `${num(e.cycles, 6)} cycles` : null
+	].filter((x) => x !== null);
+	const hold = (r: SineRungFor | undefined) => (r && 'seconds' in r ? `${num(r.seconds)} s` : `${r?.sweeps ?? 1} ${(r?.sweeps ?? 1) === 1 ? 'sweep' : 'sweeps'}`);
+	const { holds, per_level } = saved.rungs;
+	const levels = holds ? `Its levels hold ${holds.map(hold).join(', ')}.` : `Each level but the last holds ${hold(per_level)}.`;
+	return `This setup was saved with ${ends.length ? `an end of its own: after ${ends.join(' or ')}${ends.length > 1 ? ', whichever comes first' : ''}` : 'levels this screen does not count'}. ${levels}`;
+}
+
 /** "Sweep 2 of 4, up": the one-way sweep under way at this level; null outside a sweep. */
-export function sweepWords(s: Pick<SineState, 'sweeps' | 'direction' | 'state'> | null): string | null {
+export function sweepWords(s: Pick<SineState, 'sweeps' | 'direction' | 'state' | 'returning'> | null): string | null {
 	const sw = s?.sweeps;
 	if (!sw) return null;
 	const of = sw.of !== null ? ` of ${sw.of}` : '';
 	// at the end of a sweep the direction is already the next one's
 	if (s?.state === 'finished' || (sw.of !== null && sw.done >= sw.of)) return `${sw.done}${of} ${(sw.of ?? sw.done) === 1 ? 'sweep' : 'sweeps'} done at this level`;
+	if (s?.returning) return `${sw.done}${of} ${(sw.of ?? sw.done) === 1 ? 'sweep' : 'sweeps'} done at this level; the next starts when the tone is back`;
 	const dir = s?.direction ? `, ${s.direction}` : '';
 	return `Sweep ${sw.done + 1}${of} at this level${dir}`;
 }
@@ -228,3 +265,6 @@ export function identificationWords(id: SineState['identification']): string | n
 	const share = trustedShare(id);
 	return `Coherence ${id.band_coherence.toFixed(2)} against ${id.gate_coherence.toFixed(2)}; ${share === null ? '' : `${Math.round(share)}% of the band trusted; `}lag ${id.lag_frames} ${id.lag_frames === 1 ? 'sample' : 'samples'}`;
 }
+
+/** A tracking filter's setting, in the service's words. */
+export const trackingWords = (t: SineTracking): string => (t.kind === 'fixed' ? `${formatNumber(t.hz, 4)} Hz` : `${formatNumber(t.pct, 4)}% of the frequency, at most ${formatNumber(t.max_hz, 4)} Hz`);

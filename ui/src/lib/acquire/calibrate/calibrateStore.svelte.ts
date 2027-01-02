@@ -8,10 +8,12 @@
  * protection: it opens nothing before the acknowledgment, keeps the station at zero while a person
  * acts, and refuses the acknowledgment and the review to an agent.
  */
+import type { CalibrationRecordAnswer } from './calibrateResults';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import {
 	CALIBRATE_TOPICS,
 	isCalibrateRun,
+	type CalibrateChoices,
 	type CalibrateMode,
 	type CalibratePlanResult,
 	type CalibrateRecords,
@@ -95,6 +97,10 @@ export class CalibrateStore {
 	status = $state.raw<CalibrateState | null>(null);
 	plan = $state.raw<CalibratePlanResult | null>(null);
 	records = $state.raw<CalibrateRecords | null>(null);
+	/** The record whose results are open. */
+	shown = $state.raw<CalibrationRecordAnswer | null>(null);
+	/** The meters and outputs to choose from, or null before the first scan. */
+	choices = $state.raw<CalibrateChoices | null>(null);
 	busy = $state<string | null>(null);
 	refusal = $state.raw<Refusal | null>(null);
 	syncError = $state<string | null>(null);
@@ -169,6 +175,20 @@ export class CalibrateStore {
 		return true;
 	}
 
+	/** Look for the meters and outputs, and drop a kept choice that is no longer there. */
+	async scan(): Promise<boolean> {
+		const c = await this.act<CalibrateChoices>('Scan', 'calibrate.choices');
+		if (!c || !Array.isArray(c.meters)) return false;
+		this.choices = c;
+		if (!c.meters.some((m) => m.name === this.draft.meter)) {
+			const only = !c.bench_meter && c.meters.length === 1 ? c.meters[0].name : '';
+			this.draft.meter = only;
+		}
+		// The first output is the blank choice.
+		if (!c.outputs.slice(1).includes(this.draft.source)) this.draft.source = '';
+		return true;
+	}
+
 	/** The steps a calibration would take, without opening the station. */
 	async showPlan(): Promise<boolean> {
 		const p = await this.act<CalibratePlanResult>('Show the Plan', 'calibrate.plan', { ...toSetup(this.draft) });
@@ -228,5 +248,15 @@ export class CalibrateStore {
 	async loadRecords(): Promise<void> {
 		const r = await this.act<CalibrateRecords>('Read the Records', 'calibrate.records');
 		if (r) this.records = r;
+	}
+
+	/** One record whole, to look at, print or save. */
+	async readRecord(record_id: string): Promise<CalibrationRecordAnswer | null> {
+		return (await this.act<CalibrationRecordAnswer>('Read the Record', 'calibrate.record', { record_id })) ?? null;
+	}
+
+	/** Show a record's results, or put them away. */
+	async show(record_id: string | null): Promise<void> {
+		this.shown = record_id === null ? null : await this.readRecord(record_id);
 	}
 }

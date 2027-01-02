@@ -711,7 +711,7 @@ impl ModalRun {
         let hardware = built.station.is_hardware();
         let guard = if hardware {
             Some(
-                hertzforge_station::lock::acquire(
+                crate::station::acquire_hardware(
                     &ctx.data_root,
                     &ctx.bind,
                     &built.provenance.station_label,
@@ -1070,10 +1070,8 @@ impl ModalRun {
         // (two lookaheads, as Explorer's pipeline counts it) plus the input group delay.
         // Only the display uses it: the measurement's own frames align on `input_delay`.
         let drive_lead = if facts.hardware {
-            crate::explorer::config::pipeline_frames(
-                u32::try_from(facts.output_lookahead).unwrap_or(u32::MAX),
-                st0.group_delay_frames,
-            )
+            let ahead = u32::try_from(facts.output_lookahead).unwrap_or(u32::MAX);
+            crate::explorer::config::pipeline_frames(ahead, ahead, st0.group_delay_frames)
         } else {
             input_delay
         };

@@ -137,6 +137,8 @@ pub struct IepeSettle {
     window_frames: u64,
     limit_frames: u64,
     frames_seen: u64,
+    /// A drift under this many volts counts as still on any range.
+    drift_floor_v: f64,
     /// The frame the set was found settled at.
     settled_at: Option<u64>,
 }
@@ -157,6 +159,9 @@ impl IepeSettle {
         limit_s: f64,
     ) -> Self {
         let fs = if fs_hz > 0.0 { fs_hz } else { 1.0 };
+        if !channels.is_empty() {
+            crate::arming::tell(crate::arming::ArmStep::Settling);
+        }
         IepeSettle {
             watches: channels
                 .into_iter()
@@ -177,8 +182,17 @@ impl IepeSettle {
             window_frames: (window_s * fs).ceil().max(1.0) as u64,
             limit_frames: (limit_s * fs).ceil().max(1.0) as u64,
             frames_seen: 0,
+            drift_floor_v: 0.0,
             settled_at: None,
         }
+    }
+
+    /// Count a drift under `volts` as still, however small the channel's range. A sensor's own
+    /// slow wander is the same in volts on every range, so a fraction of a small range can ask
+    /// for less than the sensor ever gives.
+    pub fn with_drift_floor(mut self, volts: f64) -> Self {
+        self.drift_floor_v = volts;
+        self
     }
 
     /// Nothing to watch: the task has no IEPE input.
@@ -199,6 +213,7 @@ impl IepeSettle {
             return self.state();
         }
         let mut closed = false;
+        let floor = self.drift_floor_v;
         for w in &mut self.watches {
             let col = w.spec.column;
             if col >= self.n_columns {
@@ -220,7 +235,7 @@ impl IepeSettle {
             let drift = w.last_mean_v.map(|prev| (mean - prev).abs());
             let range = w.spec.range_v.abs();
             w.quiet = range > 0.0
-                && drift.is_some_and(|d| d < SETTLE_DRIFT_FRACTION * range)
+                && drift.is_some_and(|d| d < (SETTLE_DRIFT_FRACTION * range).max(floor))
                 && w.win_peak < SETTLE_PEAK_FRACTION * range;
             w.last_mean_v = Some(mean);
             w.last_drift_v = drift;

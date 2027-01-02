@@ -325,6 +325,8 @@ pub struct EngineStation {
     latency_frames: u64,
     /// Lines for the run's log.
     log: Arc<dyn Fn(String) + Send + Sync>,
+    /// How far the programmed rate may be from the one asked, as a fraction.
+    rate_tolerance: f64,
 }
 
 impl EngineStation {
@@ -356,7 +358,16 @@ impl EngineStation {
             live: None,
             latency_frames: 0,
             log,
+            rate_tolerance: 0.0,
         }
+    }
+
+    /// Take the rate the station programs when it is within `fraction` of the one asked: a
+    /// clock behind a PLL seldom gives a rate exactly. The levels are made and timed at the
+    /// programmed rate.
+    pub fn with_rate_tolerance(mut self, fraction: f64) -> EngineStation {
+        self.rate_tolerance = fraction;
+        self
     }
 
     /// Whether the station is open (and so possibly driving).
@@ -385,13 +396,16 @@ impl EngineStation {
                 return Err(format!("the station refused its configuration: {e}"));
             }
         };
-        if (actual.actual_rate_hz - fs).abs() > 1e-9 {
+        let off = (actual.actual_rate_hz - fs).abs();
+        if off.is_nan() || off > (self.rate_tolerance * fs).max(1e-9) {
             let _ = backend.close();
             return Err(format!(
                 "the station programmed {} Hz, not the {fs} Hz the calibration asks",
                 actual.actual_rate_hz
             ));
         }
+        let fs = actual.actual_rate_hz;
+        self.fs = fs;
         if let Err(e) = hertzforge_module_abi::arm_gate(
             &backend.caps(),
             class,
@@ -638,6 +652,37 @@ impl EngineStation {
 }
 
 impl StationIo for EngineStation {
+    fn set_ranges(&mut self, ranges: &[(ChannelRef, f64)]) -> Result<(), String> {
+        let rows: Vec<usize> = (0..self.table.channels.len())
+            .filter(|&i| {
+                let c = &self.table.channels[i];
+                c.enabled && c.role != hertzforge_channel_table::ChannelRole::Drive
+            })
+            .collect();
+        let mut wanted = Vec::new();
+        for (c, range_v) in ranges {
+            let k = self.inputs.iter().position(|i| i == c).ok_or_else(|| {
+                format!(
+                    "{}/{} is not an input of this station",
+                    c.device_id, c.channel
+                )
+            })?;
+            let full = range_v / self.volts_per_eu[k];
+            if (self.table.channels[rows[k]].range_max - full).abs() > 1e-9 {
+                wanted.push((rows[k], full));
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        // A range is set when the station is configured, so it closes and opens again.
+        self.zero()?;
+        for (row, full) in wanted {
+            self.table.channels[row].range_max = full;
+        }
+        Ok(())
+    }
+
     fn drive(&mut self, output: &ChannelRef, drive: Drive, settle_s: f64) -> Result<(), String> {
         let k = self
             .outputs

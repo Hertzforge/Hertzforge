@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from typing import Any, NamedTuple
 
 from . import derivation as dv
+from .brought_in import waits
 from .derivation import DerivationRecord, OpenFinding
 from .specify_findings import FindingName, key_of
 from .wording import count_of, few_said
@@ -74,6 +75,71 @@ def read_from(objects: Mapping[str, Any], record: DerivationRecord,
     return out
 
 
+def _reads(objects: Mapping[str, Any], record: DerivationRecord, specification: str | None
+           ) -> Iterator[tuple[str, Read]]:
+    """Each product of another derivation that `specification` rests on, through every derivation
+    between, the nearest first, with the name of the derivation that reads it: '' for the record's
+    own reads."""
+    waiting: list[tuple[str, DerivationRecord, str | None]] = [('', record, specification)]
+    seen: set[tuple[int, str | None]] = set()
+    while waiting:
+        reader, held, name = waiting.pop(0)
+        if (id(held), name) in seen:
+            continue
+        seen.add((id(held), name))
+        for each in read_from(objects, held, name):
+            if each.record is not record:
+                yield reader, each
+                waiting.append((each.derivation, each.record, each.made))
+
+
+class Chosen(NamedTuple):
+    """What an agent chose in another `derivation` and nobody approved: the (step, param) of its
+    `record`, and of the `event` of its `environment`, the (source or event, value)."""
+
+    derivation: str
+    record: DerivationRecord
+    steps: list[tuple[int, str]]
+    environment: Any
+    event: str
+    values: list[tuple[str, str]]
+
+    def approve(self, by: str) -> None:
+        """Record that the person `by` approves all of it, there."""
+        if self.steps:
+            self.record.approve(by)
+        if self.values:
+            self.environment.approve(self.event, by)
+
+
+def agent_waiting(objects: Mapping[str, Any], record: DerivationRecord, specification: str | None
+                  ) -> list[Chosen]:
+    """What an agent chose and nobody approved in each derivation that `specification` rests on
+    beside its own. Such a derivation may have nothing of its own to issue, as the one that holds a
+    component's maps, so who issues what rests on it approves it there. One that came in with a file,
+    and waits to be confirmed, is not among them: an approval of it does not count yet."""
+    out, held = [], set()
+    events = {(record.aliases.get(record.environment, record.environment), record.event)}
+    for _reader, each in _reads(objects, record, specification):
+        there = each.record
+        if id(there) in held:
+            continue
+        held.add(id(there))
+        if _not_confirmed(objects, there):
+            continue
+        name = there.aliases.get(there.environment, there.environment)
+        life = objects.get(name)
+        values = []
+        if (name, there.event) not in events and any(
+                one['name'] == there.event for one in getattr(life, 'events', ())):
+            events.add((name, there.event))
+            values = life.unapproved(there.event)
+        steps = [] if there.frozen else there.unapproved()
+        if steps or values:
+            out.append(Chosen(each.derivation, there, steps, life, there.event, values))
+    return out
+
+
 @contextmanager
 def _asking(record: DerivationRecord) -> Iterator[bool]:
     """Whether this record's findings are not being asked for already, further out."""
@@ -105,6 +171,11 @@ def _open_there(objects: Mapping[str, Any], held: DerivationRecord, made: str
             if not (own := {*each.steps, each.step} - {None}) or own & rests]
 
 
+def _not_confirmed(objects: Mapping[str, Any], held: DerivationRecord) -> bool:
+    """Whether a derivation or its environment came in with a file and waits to be confirmed."""
+    return waits(held) or waits(objects.get(held.aliases.get(held.environment, held.environment)))
+
+
 def _from(called: str, finding: str) -> FindingName:
     """The name here of a finding of the derivation `called`, with a key where it has one."""
     key = getattr(finding, 'key', '')
@@ -115,7 +186,9 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
                 told: Sequence[OpenFinding]) -> tuple[list[OpenFinding], set[str]]:
     """What is open in the derivations this one reads, as findings of its own: one that blocks and
     names it for each that is blocked, and what needs a look in the others, each with where it is
-    from. With them the words of those `told` already that a blocked one's covers."""
+    from. With them the words of those `told` already that a blocked one's covers. What an agent
+    chose there (`agent_waiting`) does not block that derivation here: it is a finding of its own,
+    settled as what an agent chose here is, by the person who issues this one."""
     with _asking(record) as first:
         if not first:
             return [], set()
@@ -125,13 +198,24 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
         out: list[OpenFinding] = []
         covered: set[str] = set()
         already = {each.finding for each in told}
+        from ..service.stale_together import STALE
+
+        rested = dv._own_and_below(objects, record)[1:]
+        below = {called for called, each in objects.items() if isinstance(each, DerivationRecord)
+                 and each.aliases.get(each.environment, each.environment) in rested}
         for called, uses in read.items():
             if id(uses[0].record) in _ASKED.get()[:-1]:
                 continue
             # a check is of what is run, and what this one reads is worked on first
             found = {each.finding: each for made in dict.fromkeys(use.made for use in uses)
                      for each in _open_there(objects, uses[0].record, made)
-                     if each.kind not in ('no_check', 'check_time')}
+                     if each.kind not in ('no_check', 'check_time')
+                     and (each.kind != 'agent_chose' or _not_confirmed(objects, uses[0].record))}
+            if called in below:
+                # that a step there is out of date is told of what was mapped from it, and an adder
+                # or a weight goes with each source to the event here, which asks for it itself
+                found = {name: each for name, each in found.items()
+                         if each.kind not in (*STALE, 'source_changed', 'terms_unspent')}
             blocks = [each for each in found.values() if each.severity == 'blocks']
             steps = tuple(dict.fromkeys(use.step for use in uses))
             stage = record._steps[steps[0]]['stage']
@@ -151,10 +235,19 @@ def from_inputs(objects: Mapping[str, Any], record: DerivationRecord, specificat
             out += [each._replace(
                 stage=stage, finding=_from(called, each.finding), step=steps[0], steps=steps,
                 said=f'{called}: {each.said or each.finding}', cleared_at='',
-                accepts=each.accepts or bool(each.issued_as), issued_as='',
+                accepts=each.accepts or bool(each.issued_as), issued_as='', sheet='',
                 action=(f'Look at it: revision {each.issued_as} of {called} was issued with it open'
-                        if each.issued_as else f'{each.action} (in {called})'))
+                        if each.issued_as else
+                        f'In {called}, {each.action[:1].lower()}{each.action[1:]}'))
                 for each in found.values() if each.finding not in already]
+        for chosen in agent_waiting(objects, record, specification):
+            said = dv.agent_chose_said(chosen.record._steps, chosen.steps, chosen.values)
+            out.append(OpenFinding(
+                'check_issue', FindingName(f'{chosen.derivation}: {said}', key_of(
+                    'agent_chose', 'of', chosen.derivation, [(param, k + 1) for k, param in chosen.steps],
+                    chosen.values)),
+                f'Look at each in {chosen.derivation}, and approve them to issue', False,
+                kind='agent_chose'))
         return out, covered
 
 
@@ -178,23 +271,13 @@ def chain_of(objects: Mapping[str, Any], record: DerivationRecord, specification
         open there: `finding`, `severity`, `effect`).
     """
     out: dict[str, dict[str, Any]] = {}
-    waiting: list[tuple[str, DerivationRecord, str]] = [('', record, specification)]
-    seen: set[tuple[int, str]] = set()
-    while waiting:
-        reader, held, name = waiting.pop(0)
-        if (id(held), name) in seen:
-            continue
-        seen.add((id(held), name))
-        for each in read_from(objects, held, name):
-            if each.record is record:
-                continue
-            entry = out.get(each.derivation)
-            if entry is None:
-                entry = out[each.derivation] = _entry(objects, each)
-            if reader not in entry['read_by']:
-                entry['read_by'].append(reader)
-            _add_product(objects, entry, each)
-            waiting.append((each.derivation, each.record, each.made))
+    for reader, each in _reads(objects, record, specification):
+        entry = out.get(each.derivation)
+        if entry is None:
+            entry = out[each.derivation] = _entry(objects, each)
+        if reader not in entry['read_by']:
+            entry['read_by'].append(reader)
+        _add_product(objects, entry, each)
     return list(out.values())
 
 

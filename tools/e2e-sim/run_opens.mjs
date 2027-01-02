@@ -23,8 +23,8 @@
 //    are stopped once they have something to keep.
 // 3. The end line says where the run was recorded and offers its actions. The run folder holds the
 //    operator's words in run.json and is complete.
-// 4. Open in Analysis: the analysis service converts the folder and opens it as the project; the
-//    shell is in Analysis, and the project tree lists what the module's
+// 4. Open in Analysis: the run added itself to the project as it ended; the shell shows it in
+//    Analysis, and the project tree lists what the module's
 //    section of docs/run-folder.md says the run saves (screenshot).
 //
 // With `--unwritable` the data folder is made read-only before the service starts: starting (or,
@@ -41,7 +41,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { bothTabs, freePort, showRow, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -184,7 +184,9 @@ const MODULES = {
 			await section(a, 'station');
 			await fill(a.locator('#ch-0-sens'), 1000);
 			await fill(a.locator('#ch-0-range'), 5);
+			await showRow(a, 'channel-on-1');
 			await fill(a.locator('#ch-1-range'), 1);
+			await showRow(a, 'channel-on-0');
 			await until(a, 'the table check', async (p) => tid(p, 'table-apply').isEnabled());
 			await tid(a, 'table-apply').click();
 			await until(a, 'the table applied', async (p) => /applied \(revision \d+\)/.test(await text(p, 'note')));
@@ -192,13 +194,12 @@ const MODULES = {
 			await fillId(a, 'rec-title', 'Opened in Analysis');
 			await section(a, 'test');
 			await flatBreakpoints(a, '2e-5');
-			await fill(a.locator('#acq-fs'), 12800);
+			await a.locator('#acq-fs').selectOption('12800');
 			await a.locator('#acq-npts').selectOption('2048');
 			await fill(a.locator('#acq-navg'), 4);
 			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
-			await fill(a.locator('#lv-0-dw'), 2);
-			await fill(a.locator('#lv-1-dw'), 2);
+			for (const i of [0, 1, 2, 3]) await fill(a.locator(`#lv-${i}-dw`), 2);
 			await fill(a.locator('#lv-full'), 4);
 			await section(a, 'control');
 			const review = tid(a, 'ctl-review');
@@ -228,12 +229,9 @@ const MODULES = {
 			await fillId(a, 'sine-band-lo', 100);
 			await fillId(a, 'sine-band-hi', 400);
 			await fillId(a, 'sine-rate', 16);
-			await tid(a, 'sine-end-sweeps').click();
-			await fillId(a, 'sine-sweeps', 3);
 			await section(a, 'schedule');
 			await tid(a, 'sine-mode-auto').click();
-			await fillId(a, 'sine-per_level-n', 1);
-			await fillId(a, 'sine-full_level-n', 1);
+			for (let i = (await a.locator('[data-testid^="sine-level-"][data-testid$="-hold"]').count()) - 1; i >= 0; i--) await fillId(a, `sine-level-${i}-hold`, 1);
 			await ready(a, 'sine-ready');
 		},
 		objects: ['Channel Table', 'inputs', 'drives', 'Specification', 'Sine Levels', 'identification_frf', 'identification_coherence', 'Run Record']
@@ -305,7 +303,7 @@ const MODULES = {
 			await fillId(a, 'mixed-vpk-abort', 6);
 			await section(a, 'schedule');
 			await tid(a, 'schedule-auto').click();
-			for (const sel of ['#lv-0-dw', '#lv-1-dw']) if (await a.locator(sel).count()) await fill(a.locator(sel), 3);
+			for (const sel of ['#lv-0-dw', '#lv-1-dw', '#lv-2-dw', '#lv-3-dw']) if (await a.locator(sel).count()) await fill(a.locator(sel), 3);
 			await fillId(a, 'full-level-s', 6);
 			await section(a, 'parts');
 			for (const table of ['tones', 'bands']) {
@@ -333,15 +331,16 @@ const MODULES = {
 		async setup(a) {
 			// Four controls and four drives, the simulator's smallest plant: the service's control and
 			// drive rows, and three more of each.
-			const ids = await a.locator('[data-testid^="mimo-row-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('mimo-row-', '')));
+			const ids = (await bothTabs(a, (p) => p.locator('[data-testid^="mimo-row-"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('mimo-row-', ''))), 'mimo-tab')).sort((x, y) => x - y);
 			for (const [k, id] of ids.slice(2, 8).entries()) {
-				await a.locator(`[data-testid="mimo-on-${id}"]`).check({ force: true });
-				await a.locator(`[data-testid="mimo-role-${id}"]`).selectOption(k < 3 ? 'control' : 'drive');
+				await (await showRow(a, `mimo-on-${id}`, 'mimo-tab')).check({ force: true });
+				await (await showRow(a, `mimo-role-${id}`, 'mimo-tab')).selectOption(k < 3 ? 'control' : 'drive');
 			}
-			const rows = await a.locator('[data-testid^="mimo-row-"][data-on="true"]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.testid.replace('mimo-row-', ''), role: e.dataset.role })));
+			const rows = await bothTabs(a, (p) => p.locator('[data-testid^="mimo-row-"][data-on="true"]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.testid.replace('mimo-row-', ''), role: e.dataset.role }))), 'mimo-tab');
 			let k = 0;
 			let d = 0;
 			for (const r of rows) {
+				await showRow(a, `mimo-row-${r.id}`, 'mimo-tab');
 				await fill(a.locator(`[data-testid="mimo-row-${r.id}"] input[aria-label$=" name"]`), r.role === 'control' ? `Control ${++k}` : `Shaker ${String.fromCharCode(64 + ++d)}`);
 				if (r.role === 'drive') {
 					await fill(a.locator(`[data-testid="mimo-drive-${r.id}-ceiling"]`), 5);
@@ -353,7 +352,7 @@ const MODULES = {
 			await until(a, 'the reference built', async (p) => (await attr(p, 'mimo-reference-preview', 'data-state')) === 'ok', 30_000);
 			await section(a, 'control');
 			await until(a, 'the law catalog', async (p) => (await p.locator('[data-testid="law-list"] [role="radio"]').count()) > 0);
-			await fillId(a, 'mimo-fs', 4096);
+			await field(a, 'mimo-fs').selectOption('4096');
 			await a.locator('#mc-npts').selectOption('1024');
 			await fillId(a, 'mimo-frames_per_loop', 8);
 			await section(a, 'identification');
@@ -597,7 +596,9 @@ try {
 	await shot(a, '04-in-analysis');
 	const missing = M.objects.filter((n) => !names.includes(n));
 	check('the project tree lists what the run saves', missing.length === 0, `listed: ${names.join(', ')}${missing.length ? `; missing: ${missing.join(', ')}` : ''}`);
-	note("the run's objects are selected", objects.filter((o) => o.selected).length === objects.length, `${objects.filter((o) => o.selected).length} of ${objects.length}`);
+	// the setup and the table that Apply Setup saved are the test's, not the run's
+	const ofRun = objects.filter((o) => !/^\S.* (Setup|Channel Table)$/.test(o.name));
+	note("the run's objects are selected", ofRun.length > 0 && ofRun.every((o) => o.selected), `${ofRun.filter((o) => o.selected).length} of ${ofRun.length}`);
 	check("the project came from the run folder's converted file", fs.readdirSync(folder).some((f) => f.endsWith('.hforge')), fs.readdirSync(folder).join(', '));
 
 	await tid(a, 'rail-acquire').click();

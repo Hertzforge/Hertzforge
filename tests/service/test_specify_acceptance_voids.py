@@ -58,6 +58,51 @@ RATE = screens.RATE
 #: it. `read` is the content of every record the step read. A kind with no list fails.
 VOIDS = {
     'gap': 'record measured times',
+    'map_check_failed': 'record channel measured limit bands checked_with',
+    'map_checked_on_own_data': 'record checked_with',
+    'map_chosen_on_check': 'record checked_with',
+    'rigid_band_past': 'record measured limit bands',
+    'rigid_band_not_judged': 'record bands',
+    'rigid_reach_past_studied': 'record measured limit bands',
+    'modal_band_not_checked': 'record bands status',
+    'rests_on_level_alone': 'record bands route',
+    'band_with_no_route': 'record bands',
+    'band_cut_to_data': 'record bands asked holds',
+    'history_stops_below_band': 'record measured limit bands from stops_at',
+    'history_starts_above_band': 'record measured bands routes',
+    'map_level_not_the_shocks': 'record bands of',
+    'map_on_pyroshock': 'record',
+    'lines_outside_mapped_band': 'record bands mapped',
+    'tone_off_the_axes': 'record measured limit tones points',
+    'tone_not_mapped': 'record bands tones',
+    'rests_on_frf_map': 'record bands route frfs',
+    'frf_map_stretched': 'record bands route frfs',
+    'lab_gauges_stand_in': 'record bands lab',
+    'lab_gauges_one_matrix': 'record bands lab',
+    'lab_gauges_difference': 'record channel measured limit bands lab',
+    'response_only_map': 'record bands route frfs',
+    'field_outside_map': 'record measured limit bands route frfs',
+    'field_share': 'record measured limit bands route frfs',
+    'field_share_not_judged': 'record bands route frfs',
+    'axis_way': 'record bands axis way points',
+    'rotations_left_out': 'record measured bands by_band',
+    'axes_run_apart': 'record measured bands by_band',
+    'axes_not_together': 'record measured bands of',
+    'interface_not_rigid': 'record measured bands by_band',
+    'axis_tests_not_predicted': 'record bands',
+    'cross_axis_of_test': 'record measured limit bands axis state',
+    'expansion_not_allowed_for': 'record measured limit bands allowance',
+    'component_test_apart': ('record channel measured limit bands tests field frfs service_seconds '
+                             'test_seconds exponent'),
+    'mass_loading_corrected': 'record bands component item structure axis most_lowered_db most_raised_db',
+    'shape_fills_notch': 'record measured limit resonances known_from',
+    'coherence_from_map': 'record bands map records controls motions',
+    'component_differs': 'record map_with field_with rests_on',
+    'component_loads_mount': 'record in_place records mass_kg stand_in_kg',
+    'map_level_differs': 'record measured limit bands checked_with field',
+    'outside_lab_band': 'record bands lab_test',
+    'map_not_at_component': 'record bands checked_with',
+    'routes_disagree': 'record channel measured limit bands routes',
     'time_order': 'record error',
     'missing': 'record channel measured times',
     'flat': 'record channel measured limit times',
@@ -151,6 +196,7 @@ VOIDS = {
     'curve_short_of_band': 'record channel measured bands covers_hz of_hz',
     'curve_with_hole': 'record channel bands limit_hz missing_hz',
     'channels_as_one': 'channel channels read',
+    'points_as_records': 'record channel measured channels records read',
     'notch_not_judged': 'record channel bands steps_hz unjudged_hz',
     'masked_not_read': 'record channel bands missing_hz',
     'mostly_masked': 'record channel measured limit share_masked',
@@ -163,6 +209,8 @@ VOIDS = {
     'pair_zeroed': 'record channel channels measured lines read',
     'cap_held': 'record channel channels measured levels read rule',
     'cap_lifted': 'record channel channels measured limit over_db read why',
+    'sum_not_held': 'record channel channels measured hold_db over_db lines_db read',
+    'sum_held': 'record channel channels measured hold_db over_db lines_db read',
     'average_low_in_damage': 'record channel channels measured limit event read size',
     'sum_high_in_damage': 'record channel measured limit read size',
     'coherence_disagrees': 'record channel channels measured limit bands event read size',
@@ -216,6 +264,9 @@ VOIDS = {
 
 #: tests that make a real step find each kind with each of those inputs, by module
 STEPS = {
+    'test_specify_axis_histories': (
+        'test_what_the_axes_did_together_is_told_with_its_size',
+    ),
     'test_seed_says_before_it_is_taken': (
         'test_every_module_that_takes_bands_says_it',
     ),
@@ -245,6 +296,29 @@ STEPS = {
         'test_a_search_finds_an_event_longer_than_a_shock',
         'test_a_shock_cut_while_it_rings_is_found_by_the_screen_of_shocks',
     ),
+    'test_specify_component_map': (
+        'test_a_span_no_band_takes_is_a_row_of_the_map_and_is_said_of_what_it_made',
+    ),
+    'test_specify_frf_map': (
+        'test_nothing_is_given_past_the_lines_and_the_band_that_meets_it_takes_them',
+        'test_with_fewer_gauges_than_forces_the_map_is_made_and_says_what_it_is_stretched_by',
+        'test_a_low_share_is_a_look_and_a_high_one_a_note_that_proves_nothing',
+        'test_with_no_gauge_to_spare_the_share_is_not_judged',
+        'test_a_map_from_the_responses_alone_says_what_it_is_and_what_it_holds_for',
+    ),
+    'test_specify_lab_gauges': (
+        'test_a_record_unlike_the_lab_test_is_a_known_difference_with_what_was_measured',
+    ),
+    'test_specify_map_check': (
+        'test_what_a_check_found_goes_with_the_map_and_stops_nothing',
+        'test_what_the_use_of_a_map_rests_on_is_in_the_step',
+    ),
+    'test_specify_map_routes': (
+        'test_two_routes_that_disagree_are_named_with_their_band',
+    ),
+    'test_specify_map_suggested': (
+        'test_a_level_taken_alone_has_its_mark_and_its_note',
+    ),
     'test_replication_records': (
         'test_a_reference_says_what_its_filters_did_to_the_peak_and_the_rms',
     ),
@@ -253,6 +327,27 @@ STEPS = {
     ),
     'test_specify_what_the_records_are': (
         'test_levels_written_at_a_dof_the_records_are_not_of_are_a_finding[1X+-True]',
+    ),
+    'test_specify_allowance': (
+        'test_an_error_nobody_allowed_for_is_said_once_with_its_numbers',
+    ),
+    'test_specify_component_test': (
+        'test_what_the_tests_do_is_known_once_it_is_compared_in_every_axis_they_are_of',
+    ),
+    'test_specify_mass_loading': (
+        'test_a_mass_on_an_equal_mass_falls_to_a_quarter',
+    ),
+    'test_specify_component_reference': (
+        'test_twelve_controls_through_a_rigid_map_have_six_independent_motions',
+        'test_a_profile_over_a_notch_at_a_typed_resonance_is_said_with_its_size',
+    ),
+    'test_specify_configuration': (
+        'test_a_band_past_the_lab_tests_own_is_named',
+        'test_a_lab_test_run_at_another_level_is_a_known_difference_with_the_size_of_it',
+        'test_a_map_nothing_checked_at_the_component_says_so_until_a_test_does',
+        ('test_data_taken_without_the_component_says_what_was_there'
+         '[mass_simulator-3.0-2.0-its mass was 3 kg, against 2 kg of the component]'),
+        'test_the_same_in_both_is_no_finding_and_two_that_differ_are_a_known_difference',
     ),
     'test_specify_agents': (
         'test_a_revision_outside_its_policy_fails',
@@ -289,6 +384,17 @@ STEPS = {
         'test_drives_and_notches_are_read_where_an_frf_is_given',
         'test_each_kind_is_held_to_every_limit[shock]',
     ),
+    'test_specify_map_history': (
+        'test_a_shock_through_a_map_whose_low_band_is_a_level_says_what_it_lost',
+    ),
+    'test_specify_map_shock': (
+        'test_the_lines_of_a_shock_response_past_the_mapped_band_are_named',
+        'test_a_pyroshock_through_a_map_is_a_look_however_it_was_marked',
+    ),
+    'test_specify_map_tones': (
+        'test_equal_tones_in_phase_in_three_axes_are_strongest_between_them',
+        'test_a_tone_in_a_band_that_is_a_level_is_left_out_and_the_others_go_on',
+    ),
     'test_specify_mimo': (
         ('test_lines_at_the_noise_of_the_record_are_a_look_until_the_band_leaves_them_out'
          '[project.derive_reference_matrix]'),
@@ -300,6 +406,7 @@ STEPS = {
         'test_a_poorly_resolved_motion_is_specified_only_as_accepted',
         'test_a_rotation_alone_has_no_gain_and_takes_no_zone_level',
         'test_a_sum_far_over_the_events_damage_is_a_look',
+        'test_a_hold_is_the_figure_a_person_entered_and_the_sheet_says_so[1.5]',
         'test_both_marks_survive_both_orders',
         'test_held_to_the_cap_until_a_person_lifts_it_with_a_reason',
         'test_levels_independent_drives_cannot_give_are_reported',
@@ -347,6 +454,7 @@ STEPS = {
         'test_a_short_gap_beside_a_clipped_run_stays_masked',
     ),
     'test_specify_shock': (
+        'test_a_limit_over_the_points_of_each_record_says_how_many_records_it_is_and_their_k',
         'test_a_shift_and_a_held_velocity_and_a_one_sided_pulse_are_found',
         'test_each_fault_is_a_finding_with_its_size_and_its_actions[_loud-given7-noise_floor]',
         'test_undoing_it_gives_the_marks_it_replaced_back',
@@ -876,6 +984,16 @@ def _the_time_changed():
         yield project, 'R'
 
 
+def _a_mapped_record_changed():
+    project, _names = state('map')
+    done(project, 'derive_for_component', environment='Life', map='Map', keep=True)
+    name = next(each for each in project if project[each].__class__ is project['Record'].__class__
+                and each != 'Record')
+    for _again in range(2):
+        project['Table'].ordinate = project['Table'].ordinate * 2.0
+        yield project, name
+
+
 def _a_table_beside():
     project = life_of(flat(1.0), flat(2.0))
     project['Spec'] = Specification([10.0, 100.0], [1.0, 1.0], response_dof=['1Z+'],
@@ -894,7 +1012,7 @@ CHANGES = {
     'source_missing': _a_source_gone, 'source_changed': _a_source_changed,
     'kept_source_read': _a_source_kept_and_read, 'origin_not_stated': _no_origin,
     'input_changed': _a_source_changed, 'link_changed': _a_link_changed,
-    'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
+    'mapped_since': _a_mapped_record_changed, 'life_changed': _an_event_changed, 'changed_outside': _changed_by_hand,
     'input_taken_out': _an_input_taken_out, 'terms_unspent': _terms_no_step_applied,
     'revision_since': _a_revision_since, 'person_set_undone': _a_notch_undone,
     'person_set_elsewhere': _a_notch_elsewhere,

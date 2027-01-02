@@ -31,6 +31,13 @@ export async function waitFor(what, test, ms = 60_000) {
 	}
 }
 
+/** A pane of the shell opened, where it stands folded: a setup's `summary` folds itself where the channel table needs the room. */
+export async function openPane(page, id) {
+	const strip = page.locator(`[data-testid="pane-open-${id}"]`);
+	if (await strip.isVisible()) await strip.click();
+	await page.locator(`[data-testid="pane-fold-${id}"]`).waitFor();
+}
+
 /** `shot(page, name)`, which writes `<dir>/<prefix>_<name>.png`, and `shots`, the files it wrote. */
 export function screenshots(dir, prefix) {
 	const shots = [];
@@ -44,4 +51,28 @@ export function screenshots(dir, prefix) {
 		console.log(`      screenshot ${file} (${kb} kB)`);
 	}
 	return { shot, shots };
+}
+
+// The channel table shows its inputs and its outputs on two tabs (`id` names the strip: the channel
+// table's own, or MIMO Random's "mimo-tab").
+const SIDES = ['inputs', 'outputs'];
+
+/** Show the tab the row's control with this test id is on. */
+export async function showRow(page, testid, id = 'channel-tab') {
+	const at = page.locator(`[data-testid="${testid}"]`);
+	for (const side of [null, ...SIDES]) {
+		if (side) await page.locator(`[data-testid="${id}-${side}"]`).click();
+		if (await at.count()) return at;
+	}
+	throw new Error(`no channel row has ${testid}, on Inputs or Outputs`);
+}
+
+/** What `read` returns on each tab, one list after the other; the Inputs tab is left showing. */
+export async function bothTabs(page, read, id = 'channel-tab') {
+	const out = [];
+	for (const side of ['outputs', 'inputs']) {
+		await page.locator(`[data-testid="${id}-${side}"]`).click();
+		out.unshift(await read(page));
+	}
+	return out.flat();
 }

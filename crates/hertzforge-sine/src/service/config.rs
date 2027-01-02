@@ -14,7 +14,10 @@
 use crate::control::{CompositeMode, CompressionPreset, FeedforwardConfig, NotchGovernorConfig};
 use crate::law::{LawGuards, MIN_TICK_S_BUILTIN};
 use crate::profile::SineProfile;
-use crate::scheduler::{BidirSweepConfig, DwellPlan, LadderConfig, RstdConfig, StepSineConfig};
+use crate::scheduler::{
+    BidirSweepConfig, DwellPlan, LadderConfig, LadderPlan, RstdConfig, RungFor, StepSineConfig,
+    SweepPath,
+};
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_shaker_db::{MovingMass, ShakerRecord};
 use serde::{Deserialize, Serialize};
@@ -204,6 +207,32 @@ pub struct MetaField {
     pub value: String,
 }
 
+/// The level schedule past the two rules [`LadderConfig`] has for it: each
+/// level's own length, which way the sweeps run, and whether the schedule is
+/// what ends the run. The default is none of them: the ladder's rules, up and
+/// down by turns, and the mode's own end.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct LevelSchedule {
+    /// How long each level lasts, one per entry of the ladder's table; empty:
+    /// the ladder's `per_rung` and `full_for`.
+    #[serde(default)]
+    pub holds: Vec<RungFor>,
+    /// Which way each sweep runs.
+    #[serde(default)]
+    pub path: SweepPath,
+    /// The run ends when the last level has run its length, and the mode's own
+    /// end (the sweep's target, the dwell's time) is not reached. A manual run
+    /// then goes on until it is stopped.
+    #[serde(default)]
+    pub ends_run: bool,
+}
+
+impl LevelSchedule {
+    fn is_default(&self) -> bool {
+        *self == LevelSchedule::default()
+    }
+}
+
 /// The full sine test configuration. serde-serializable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SineTestConfig {
@@ -231,7 +260,9 @@ pub struct SineTestConfig {
     pub notch: NotchGovernorConfig,
     /// The level ladder.
     pub ladder: LadderConfig,
-    /// The sysID drive level in dB relative to the full profile (default -20).
+    /// The control response the identification is played at, dB against the test's own
+    /// level (default -20; [`crate::service::spec_reference_grms`]). The drive ceiling
+    /// bounds the drive it takes.
     pub sysid_level_db: f64,
     /// The coherence floor for the report-and-hold gate (default 0.5).
     pub coherence_floor: f64,
@@ -326,6 +357,9 @@ pub struct SineTestConfig {
     /// Not built yet: [`super::SineService::new`] refuses `Some`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_tick_s: Option<f64>,
+    /// What the level schedule says past the ladder's own two rules.
+    #[serde(default, skip_serializing_if = "LevelSchedule::is_default")]
+    pub schedule: LevelSchedule,
 }
 
 fn default_review_hold() -> bool {
@@ -417,6 +451,102 @@ impl TrackingLagVerdict {
     }
 }
 
+/// Where the sweep's response lies off the demodulation reference: each scanned
+/// frequency of the band with how far the sweep moved over one transport lag, Hz.
+/// Empty where nothing can lag (no delay, no band).
+fn lag_offsets(
+    band: (f64, f64),
+    rate: hertzforge_dsp::sweep::SweepRate,
+    lag_frames: usize,
+    fs_hz: f64,
+) -> Vec<(f64, f64)> {
+    const SCAN: usize = 129;
+    let (lo, hi) = band;
+    if lag_frames == 0
+        || !(fs_hz.is_finite() && fs_hz > 0.0)
+        || !(lo.is_finite() && hi.is_finite())
+        || lo <= 0.0
+        || hi < lo
+    {
+        return Vec::new();
+    }
+    let tau_s = lag_frames as f64 / fs_hz;
+    (0..SCAN)
+        .map(|k| {
+            let f = lo * (hi / lo).powf(k as f64 / (SCAN - 1) as f64);
+            // Where the commanded frequency was one transport lag ago. Works for
+            // both laws and both sweep directions; the magnitude is what beats.
+            // A linear sweep fast enough to have crossed 0 Hz inside one lag is
+            // at least as far off as the whole frequency: it is the worst case,
+            // never a point to skip.
+            let past = rate.freq_at(f, -tau_s);
+            let past = if past.is_finite() { past.max(0.0) } else { 0.0 };
+            (f, (f - past).abs())
+        })
+        .collect()
+}
+
+/// The tracking filter a sweep runs with: `bw`, widened where the sweep outruns
+/// it, and never narrowed. Each setting goes up only as far as the sweep needs to
+/// stay at the advisory line, rounded up to 3 digits so it reads as a setting.
+///
+/// The filter cannot pass half the frequency (its image-rejection ceiling), so a
+/// sweep can still be too fast for the widest one: [`assess_tracking_lag`] on the
+/// result says so.
+pub fn suit_tracking(
+    band: (f64, f64),
+    rate: hertzforge_dsp::sweep::SweepRate,
+    bw: BandwidthMode,
+    lag_frames: usize,
+    fs_hz: f64,
+) -> BandwidthMode {
+    let needs = lag_offsets(band, rate, lag_frames, fs_hz)
+        .into_iter()
+        .map(|(f, df)| (f, (df / TRACKING_LAG_ADVISORY_RATIO).min(0.5 * f)));
+    let widen = |now: f64, need: f64| {
+        if need > now {
+            ceil_3_digits(need)
+        } else {
+            now
+        }
+    };
+    match bw {
+        BandwidthMode::FixedHz(hz) => {
+            BandwidthMode::FixedHz(needs.fold(hz, |hz, (_, need)| widen(hz, need)))
+        }
+        BandwidthMode::Proportional { pct, max_hz } => {
+            let (pct, max_hz) = needs.fold((pct, max_hz), |(pct, max_hz), (f, need)| {
+                (
+                    widen(pct, 100.0 * need / f).min(pct.max(50.0)),
+                    widen(max_hz, need),
+                )
+            });
+            BandwidthMode::Proportional { pct, max_hz }
+        }
+    }
+}
+
+/// A tracking filter's setting, as an operator reads it.
+pub fn tracking_words(bw: BandwidthMode) -> String {
+    match bw {
+        BandwidthMode::FixedHz(hz) => format!("{hz} Hz"),
+        BandwidthMode::Proportional { pct, max_hz } => {
+            format!("{pct}% of the frequency, at most {max_hz} Hz")
+        }
+    }
+}
+
+/// `v` rounded up to 3 significant digits, never under it.
+fn ceil_3_digits(v: f64) -> f64 {
+    if !(v.is_finite() && v > 0.0) {
+        return v;
+    }
+    // Divide by a whole power of ten where there is one, so 12.4 is 12.4.
+    let digits = 2 - v.log10().floor() as i32;
+    let (up, down) = (10f64.powi(digits.max(0)), 10f64.powi((-digits).max(0)));
+    (v * up / down * (1.0 + 1e-9)).ceil() * down / up
+}
+
 /// Assess a sweep law against a tracking bandwidth and a measured/estimated
 /// transport lag. See [`TrackingLagVerdict`] for the mechanism.
 ///
@@ -438,33 +568,11 @@ pub fn assess_tracking_lag(
     lag_frames: usize,
     fs_hz: f64,
 ) -> TrackingLagVerdict {
-    if lag_frames == 0 || !(fs_hz.is_finite() && fs_hz > 0.0) {
-        return TrackingLagVerdict::Ok { ratio: 0.0 };
-    }
-    let (lo, hi) = band;
-    if !(lo.is_finite() && hi.is_finite()) || lo <= 0.0 || hi < lo {
-        return TrackingLagVerdict::Ok { ratio: 0.0 };
-    }
-    let tau_s = lag_frames as f64 / fs_hz;
-    const SCAN: usize = 129;
     let mut worst = 0.0f64;
-    let mut worst_hz = lo;
+    let mut worst_hz = band.0;
     let mut worst_df = 0.0f64;
     let mut worst_bw = 0.0f64;
-    for k in 0..SCAN {
-        let f = if hi > lo {
-            lo * (hi / lo).powf(k as f64 / (SCAN - 1) as f64)
-        } else {
-            lo
-        };
-        // Where the commanded frequency was one transport lag ago. Works for
-        // both laws and both sweep directions; the magnitude is what beats.
-        // A linear sweep fast enough to have crossed 0 Hz inside one lag is
-        // at least as far off as the whole frequency: it is the worst case,
-        // never a point to skip.
-        let past = rate.freq_at(f, -tau_s);
-        let past = if past.is_finite() { past.max(0.0) } else { 0.0 };
-        let df = (f - past).abs();
+    for (f, df) in lag_offsets(band, rate, lag_frames, fs_hz) {
         let eff_bw = bw.effective_bw(f);
         if !(eff_bw.is_finite() && eff_bw > 0.0) {
             continue;
@@ -485,6 +593,7 @@ pub fn assess_tracking_lag(
     // not the refusal line, which would only move the run from refused to warned.
     let slow_by = worst / TRACKING_LAG_ADVISORY_RATIO;
     let bw_needed = worst_df / TRACKING_LAG_ADVISORY_RATIO;
+    let widest = worst_bw >= 0.5 * worst_hz - 1e-12;
     let (mode, remedy) = match bw {
         BandwidthMode::FixedHz(b) => (
             format!("FixedHz({b} Hz)"),
@@ -499,18 +608,15 @@ pub fn assess_tracking_lag(
             ),
         ),
         BandwidthMode::Proportional { pct, max_hz } => {
-            // Say WHICH of the three rules produced the corner, because that is
-            // which knob to reach for. (`effective_bw`: pct rule, then the
-            // max_hz cap, then the f/2 image-rejection clamp.)
+            // Say WHICH rule produced the corner, because that is which knob to
+            // reach for. (`effective_bw`: pct rule, then the max_hz cap; where
+            // the f/2 image-rejection clamp binds, no corner helps, as below.)
             let pct_rule = worst_hz * pct / 100.0;
-            let binding =
-                if worst_bw >= 0.5 * worst_hz - 1e-12 && 0.5 * worst_hz < pct_rule.min(max_hz) {
-                    "the f/2 image-rejection clamp"
-                } else if worst_bw >= max_hz - 1e-12 && max_hz < pct_rule {
-                    "the max_hz cap"
-                } else {
-                    "the percentage rule"
-                };
+            let binding = if worst_bw >= max_hz - 1e-12 && max_hz < pct_rule {
+                "the max_hz cap"
+            } else {
+                "the percentage rule"
+            };
             (
                 format!("Proportional({pct}% capped at {max_hz} Hz)"),
                 format!(
@@ -525,6 +631,14 @@ pub fn assess_tracking_lag(
         hertzforge_dsp::sweep::SweepRate::LogOctPerMin(r) => format!("{r} oct/min"),
         hertzforge_dsp::sweep::SweepRate::LinearHzPerSec(r) => format!("{r} Hz/s"),
     };
+    let remedy = if widest {
+        format!(
+            "slow the sweep by {slow_by:.1}x; at {worst_hz:.1} Hz the filter is already as wide as \
+             it can be, half the frequency"
+        )
+    } else {
+        remedy
+    };
     // BOTH NUMBERS, always. A refusal that says only "too fast" leaves the
     // operator guessing which of the two knobs to turn and by how much.
     let message = format!(
@@ -536,7 +650,7 @@ pub fn assess_tracking_lag(
          amplitude readout under-reads by {droop_db:.1} dB there, so the servo would \
          overdrive the true response by that much and only the raw-ring watchdog could \
          see it. Fix: {remedy}.",
-        tau_s * 1e3,
+        lag_frames as f64 / fs_hz * 1e3,
     );
     if worst > TRACKING_LAG_REFUSE_RATIO {
         TrackingLagVerdict::Refuse {
@@ -554,6 +668,15 @@ pub fn assess_tracking_lag(
 }
 
 impl SineTestConfig {
+    /// The level the loop engages at, dB: a resonance search's own, else the
+    /// schedule's start.
+    pub fn first_level_db(&self) -> f64 {
+        match &self.mode {
+            SineMode::Rstd(c) => c.level_db,
+            _ => self.ladder.start_db,
+        }
+    }
+
     /// Run [`assess_tracking_lag`] against this config's own band, sweep rate and
     /// tracking bandwidth.
     ///
@@ -644,6 +767,11 @@ impl SineTestConfig {
                     "control_tick_s must be {MIN_TICK_S_BUILTIN} to 1 s when set (got {t})"
                 )));
             }
+        }
+        if !self.schedule.holds.is_empty() {
+            LadderPlan::new(self.ladder.clone())
+                .and_then(|l| l.with_holds(self.schedule.holds.clone()))
+                .map_err(|e| ConfigError::BadConfig(e.to_string()))?;
         }
         Ok(())
     }

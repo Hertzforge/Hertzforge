@@ -86,6 +86,7 @@ def test_the_excess_of_the_sum_is_on_the_step_the_sheet_and_the_report(op, proje
     assert held['over_the_band_db'] == pytest.approx(0.97, abs=0.01)
     assert held['words'].startswith(
         f'{held["over_the_band_db"]:.2f} dB over the level that does the events\' damage at ')
+    assert 'a difference in level at the controls and not the excess in stress' in held['words']
     assert held['words'] in str(views)
     if op == ANNEX:
         assert issued_sheet(p, added)['Excess of the sum'] == held['words']
@@ -112,17 +113,27 @@ def test_the_excess_stays_with_the_matrix_through_the_steps_after_the_sum(after,
     assert f'the damage-weighted sum stands {words}' in text
 
 
-def test_a_sum_the_cap_held_is_said_as_it_is_delivered(project):  # noqa: F811
+@pytest.mark.parametrize('hold', [3.0, 1.5])
+def test_a_sum_a_hold_held_is_said_as_it_is_delivered(hold, project):  # noqa: F811
     p, _source, given = given_for(ANNEX, project, None)
-    _made, views = made_by(p, ANNEX, **{**given, 'margin_db': 6.0}, combine_by='damage_weighted')
+    _made, views = made_by(p, ANNEX, **{**given, 'margin_db': 6.0}, combine_by='damage_weighted', hold_db=hold)
     held = next(each['sum_excess'] for each in last(p)['quality'] if 'sum_excess' in each)
     assert held['held_by_cap'] and held['margin_asked_db'] == 6.0
     # what is delivered over the level that does the damage, less the whole margin asked for: the
-    # part a cap took is not given back as an excess
+    # part a hold took is not given back as an excess
     assert held['over_the_band_db'] == pytest.approx(held['with_the_margin_db'] - 6.0, abs=2e-3)
     assert held['over_the_band_db'] < 0.0 and ' dB under the level' in held['words']
-    assert 'after the 3 dB cap and less the 6 dB margin asked for' in held['words']
+    assert (f'after the hold at {hold:g} dB above the highest measured level and less the 6 dB margin '
+            'asked for') in held['words']
     assert held['words'] in str(views)
+
+
+def test_a_sum_not_held_delivers_the_whole_margin(project):  # noqa: F811
+    p, _source, given = given_for(ANNEX, project, None)
+    made_by(p, ANNEX, **{**given, 'margin_db': 6.0}, combine_by='damage_weighted')
+    held = next(each['sum_excess'] for each in last(p)['quality'] if 'sum_excess' in each)
+    assert not held['held_by_cap'] and held['over_the_band_db'] == pytest.approx(0.97, abs=0.01)
+    assert ' cap' not in held['words'] and 'hold' not in held['words']
 
 
 def test_an_average_and_one_event_state_no_excess(project):  # noqa: F811

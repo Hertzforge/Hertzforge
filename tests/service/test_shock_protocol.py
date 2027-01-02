@@ -173,9 +173,19 @@ def test_a_subscription_takes_points_on_the_time_histories_only(validate):
                 {'id': 'p', 'quantity': 'pulse', 'points': 10},
                 {'id': 'p', 'quantity': 'control'}):
         _refused(validate, {'plots': [bad]}, 'shockSubscribeParams')
+    # the identification's own plots take inputs and a length
+    validate({'plots': [
+        {'id': 't', 'quantity': 'time', 'points': 512, 'channels': 'limited', 'window_s': 2},
+        {'id': 's', 'quantity': 'spectrogram', 'channels': [0, 2], 'window_s': 30},
+        {'id': 'f', 'quantity': 'frf'}]}, 'shockSubscribeParams')
+    for bad in ({'id': 'p', 'quantity': 'frf', 'channels': 'all'},
+                {'id': 'p', 'quantity': 'pulse', 'window_s': 2},
+                {'id': 'p', 'quantity': 'spectrogram', 'window_s': 1}):
+        _refused(validate, {'plots': [bad]}, 'shockSubscribeParams')
     result = _text('response_shock_subscribe')['result']
     assert result['quantities'] == ['pulse', 'velocity', 'displacement', 'srs', 'spectrum',
-                                    'identification', 'law', 'readings', 'pulses']
+                                    'identification', 'frf', 'coherence', 'time',
+                                    'spectrogram', 'law', 'readings', 'pulses']
 
 
 def test_the_data_frame_carries_each_plot_with_its_own_views():

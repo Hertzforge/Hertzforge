@@ -34,6 +34,10 @@
    "srs",
    "spectrum",
    "identification",
+   "frf",
+   "coherence",
+   "time",
+   "spectrogram",
    "law",
    "readings",
    "pulses"

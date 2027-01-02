@@ -39,7 +39,7 @@ from . import acting
 WHICH = frozenset({
     'records', 'more_records', 'record', 'dof', 'dofs', 'event', 'events', 'name', 'spectrum',
     'quantity', 'channel', 'channels', 'zone', 'test_record', 'geometry', 'form', 'spectra',
-    'article_model', 'preset', 'states'})
+    'article_model', 'preset', 'states', 'axis'})
 #: the operations whose `preset` or `form` is a setting of the one thing they make
 _SETTINGS = {'preset': ('project.add_margin', 'project.damage_test_margin', SET_DURATION)}
 SCREEN = 'project.screen_data'

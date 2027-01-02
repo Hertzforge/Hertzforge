@@ -365,7 +365,8 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                 "spacing_s": num(cfg.spacing_s()),
             },
             "identification": {
-                "drive_vrms": num(cfg.sysid_drive_vrms),
+                "level_db": cfg.sysid_drive_vrms.is_none().then(|| num(cfg.sysid_level_db)),
+                "drive_vrms": cfg.sysid_drive_vrms.map(num),
                 "duration_s": num(cfg.sysid_duration_s),
                 "nfft": cfg.sysid_nfft,
                 "band_hz": [num(cfg.sysid_band_hz.0), num(cfg.sysid_band_hz.1)],
@@ -525,7 +526,14 @@ pub fn begin(f: &ArmFacts<'_>, root: PathBuf) -> Begin {
     }
 }
 
-/// What the shot `ordinal` of both streams was: the identification (shot 0), or a
+/// A short play that looked for the identification's level, ahead of it.
+pub fn level_step_label() -> Map<String, Value> {
+    let mut m = shot_label(None, 0);
+    m.insert("what".into(), Value::from("identification_level"));
+    m
+}
+
+/// What a shot of both streams was: the identification (no `pulse`), or a
 /// pulse, with its level and the frames of the record before its firing (the
 /// main pulse's start; the identification fires at its first frame).
 pub fn shot_label(pulse: Option<&Row>, pre_frames: usize) -> Map<String, Value> {

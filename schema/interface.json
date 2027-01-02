@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "2.6",
+  "interface": "2.8",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -246,6 +246,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -1093,6 +1094,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -1490,6 +1492,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -2047,7 +2050,7 @@
         "person_only": false,
         "mutates": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/sineArmParams"
+          "$ref": "protocol.schema.json#/$defs/shockArmParams"
         },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoSineState"
@@ -3192,9 +3195,11 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "path_outside_data_root",
           "protected_setting",
           "seat_folder",
-          "start_pending"
+          "start_pending",
+          "station_folder"
         ]
       },
       {
@@ -3267,6 +3272,7 @@
           "not_approved",
           "not_controller",
           "person_absent",
+          "person_only",
           "seat_folder",
           "sequence_bound",
           "start_pending",
@@ -6837,6 +6843,20 @@
         ]
       },
       {
+        "name": "calibrate.choices",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateChoicesResult"
+        },
+        "agent_refusals": []
+      },
+      {
         "name": "calibrate.plan",
         "class": "plan",
         "min_level": 1,
@@ -7083,6 +7103,22 @@
         "agent_refusals": []
       },
       {
+        "name": "calibrate.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateRecordResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
         "name": "calibrate.sensor.configure",
         "class": "prepare",
         "min_level": 2,
@@ -7264,6 +7300,12 @@
         "topic": "station.changed",
         "data": {
           "$ref": "protocol.schema.json#/$defs/stationList"
+        }
+      },
+      {
+        "topic": "station.arming",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/stationArming"
         }
       },
       {
@@ -7809,7 +7851,7 @@
     ]
   },
   "analysis": {
-    "interface": "2.1",
+    "interface": "2.3",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -10767,6 +10809,19 @@
         "min_level": 1
       },
       {
+        "id": "project.add_expansion_allowance",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "tones",
+          "allowance",
+          "basis",
+          "keep",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.set_test_duration",
         "workspace": "specify",
         "params": [
@@ -10801,6 +10856,101 @@
           "accepted_by"
         ],
         "min_level": null
+      },
+      {
+        "id": "project.sheet_assumptions",
+        "workspace": "specify",
+        "params": [
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.add_assumption",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "text",
+          "kind",
+          "by"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.take_back_assumption",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "line",
+          "by"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.declare_component",
+        "workspace": "specify",
+        "params": [
+          "name",
+          "title",
+          "geometry",
+          "interface_points",
+          "reference_point",
+          "response_points",
+          "mass",
+          "notes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.state_stood",
+        "workspace": "specify",
+        "params": [
+          "component",
+          "environment",
+          "event",
+          "source",
+          "stood",
+          "stand_in_mass"
+        ],
+        "min_level": null
+      },
+      {
+        "id": "project.declare_region",
+        "workspace": "specify",
+        "params": [
+          "name",
+          "source",
+          "channels",
+          "notes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compare_component_test",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "more",
+          "frfs",
+          "field",
+          "points",
+          "exponent",
+          "test_seconds",
+          "service_seconds",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.derive_for_component",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "map",
+          "name",
+          "keep"
+        ],
+        "min_level": 1
       },
       {
         "id": "project.run_all_stages",
@@ -10954,6 +11104,103 @@
         "min_level": 1
       },
       {
+        "id": "project.make_component_map",
+        "workspace": "specify",
+        "params": [
+          "name",
+          "component",
+          "region",
+          "geometry",
+          "give",
+          "bands",
+          "first_mode",
+          "shapes",
+          "shapes_of",
+          "rule",
+          "nearest",
+          "factor",
+          "regularize",
+          "check",
+          "allowed_db",
+          "frfs",
+          "lab",
+          "inverse",
+          "truncation",
+          "weight",
+          "records",
+          "basis",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.map_to_component",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "map",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.check_component_map",
+        "workspace": "specify",
+        "params": [
+          "map",
+          "against",
+          "fitted_on",
+          "records",
+          "shapes",
+          "allowed_db"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.compare_component_routes",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "component",
+          "region",
+          "geometry",
+          "give",
+          "shapes",
+          "rule",
+          "nearest",
+          "factor",
+          "frfs",
+          "lab",
+          "bands",
+          "allowed_db"
+        ],
+        "min_level": 0
+      },
+      {
+        "id": "project.map_tones",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "map",
+          "width_percent",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.correct_mass_loading",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "component",
+          "item",
+          "structure",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.derive_reference_matrix",
         "workspace": "specify",
         "params": [
@@ -10973,6 +11220,7 @@
           "test_seconds",
           "margin_db",
           "lift_cap",
+          "hold_db",
           "coherence_confidence",
           "coherence_floor",
           "cross_bands",
@@ -11038,6 +11286,7 @@
           "source",
           "more",
           "combine_events",
+          "region",
           "geometry",
           "reference_point",
           "states",
@@ -11065,6 +11314,7 @@
           "test_seconds",
           "margin_db",
           "lift_cap",
+          "hold_db",
           "statistic",
           "coverage",
           "confidence",
@@ -11091,6 +11341,7 @@
         "params": [
           "source",
           "more",
+          "region",
           "shapes",
           "controls",
           "count",
@@ -11316,6 +11567,7 @@
           "over_db",
           "damage_b",
           "damage_q",
+          "resonances",
           "dof",
           "keep",
           "derivation"
@@ -11376,6 +11628,29 @@
           "by"
         ],
         "min_level": null
+      },
+      {
+        "id": "project.response_limits",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "combine_events",
+          "limited",
+          "watched",
+          "quantity",
+          "adders",
+          "low",
+          "high",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "count_repeats",
+          "derivation"
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compare_revisions",
@@ -11775,6 +12050,36 @@
           "onset_s",
           "proportional",
           "fixed",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.derive_single_axis",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "axes",
+          "way",
+          "cross_axis",
+          "history_way",
+          "point",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.take_axis",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "component",
+          "axis",
+          "way",
+          "cross_axis",
+          "history_way",
+          "point",
+          "map",
           "derivation"
         ],
         "min_level": 1
@@ -12833,6 +13138,32 @@
         ]
       },
       {
+        "name": "project.add_run",
+        "min_level": 1,
+        "params": "`{\"path\",\"test\"?,\"histories\"?,\"opened\"?,\"home\"?}`",
+        "names": [
+          "path",
+          "test",
+          "histories",
+          "opened",
+          "home"
+        ]
+      },
+      {
+        "name": "project.apply_setup",
+        "min_level": 2,
+        "params": "`{\"test\"?,\"setup\",\"channels\"?,\"environments\"?,\"over\"?,\"opened\"?,\"home\"?}`",
+        "names": [
+          "test",
+          "setup",
+          "channels",
+          "environments",
+          "over",
+          "opened",
+          "home"
+        ]
+      },
+      {
         "name": "project.averaging",
         "min_level": 1,
         "params": "`{\"name\",\"averaging\"?}`",
@@ -12897,6 +13228,14 @@
         "names": [
           "derivation",
           "suggestions"
+        ]
+      },
+      {
+        "name": "project.describe",
+        "min_level": 0,
+        "params": "`{\"paths\"}`",
+        "names": [
+          "paths"
         ]
       },
       {
@@ -13018,9 +13357,26 @@
       {
         "name": "project.new",
         "min_level": 1,
-        "params": "`{\"title\"?}`",
+        "params": "`{\"title\"?,\"details\"?,\"units\"?,\"path\"?,\"folder\"?}`",
         "names": [
-          "title"
+          "title",
+          "details",
+          "units",
+          "path",
+          "folder"
+        ]
+      },
+      {
+        "name": "project.new_test",
+        "min_level": 1,
+        "params": "`{\"module\",\"name\"?,\"setup\"?,\"table\"?,\"opened\"?,\"home\"?}`",
+        "names": [
+          "module",
+          "name",
+          "setup",
+          "table",
+          "opened",
+          "home"
         ]
       },
       {
@@ -13091,6 +13447,14 @@
         ]
       },
       {
+        "name": "project.remove_test",
+        "min_level": 1,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
+        ]
+      },
+      {
         "name": "project.rename",
         "min_level": 1,
         "params": "`{\"name\",\"to\",\"index\"?,\"group\"?,\"solid\"?,\"mate\"?,\"mode\"?}`",
@@ -13102,6 +13466,15 @@
           "solid",
           "mate",
           "mode"
+        ]
+      },
+      {
+        "name": "project.rename_test",
+        "min_level": 1,
+        "params": "`{\"test\",\"name\"}`",
+        "names": [
+          "test",
+          "name"
         ]
       },
       {
@@ -13123,12 +13496,14 @@
       {
         "name": "project.save",
         "min_level": 2,
-        "params": "`{\"path\"?,\"compress\"?,\"overwrite\"?,\"leave_out\"?}`",
+        "params": "`{\"path\"?,\"compress\"?,\"overwrite\"?,\"leave_out\"?,\"ask_replace\"?,\"seen\"?}`",
         "names": [
           "path",
           "compress",
           "overwrite",
-          "leave_out"
+          "leave_out",
+          "ask_replace",
+          "seen"
         ]
       },
       {
@@ -13162,6 +13537,15 @@
         "params": "`{\"module\"}`",
         "names": [
           "module"
+        ]
+      },
+      {
+        "name": "project.set_details",
+        "min_level": 1,
+        "params": "`{\"details\"?,\"units\"?}`",
+        "names": [
+          "details",
+          "units"
         ]
       },
       {
@@ -13210,6 +13594,7 @@
           "over_db",
           "damage_b",
           "damage_q",
+          "resonances",
           "dof",
           "keep",
           "derivation"
@@ -13236,12 +13621,14 @@
           "test_seconds",
           "margin_db",
           "lift_cap",
+          "hold_db",
           "coherence_confidence",
           "coherence_floor",
           "cross_bands",
           "repair",
           "count_repeats",
           "derivation",
+          "region",
           "geometry",
           "reference_point",
           "states",
@@ -13277,6 +13664,7 @@
         "names": [
           "source",
           "more",
+          "region",
           "shapes",
           "controls",
           "count",
@@ -13338,6 +13726,7 @@
           "test_seconds",
           "margin_db",
           "lift_cap",
+          "hold_db",
           "coherence_confidence",
           "coherence_floor",
           "cross_bands",
@@ -13349,6 +13738,7 @@
           "confidence",
           "k",
           "sigma_db",
+          "region",
           "geometry",
           "reference_point",
           "states",
@@ -13369,7 +13759,9 @@
           "rigid_share",
           "condition_limit",
           "accept_motions",
-          "method"
+          "method",
+          "limited",
+          "watched"
         ]
       },
       {
@@ -13498,6 +13890,14 @@
           "derivation",
           "dof",
           "level_at"
+        ]
+      },
+      {
+        "name": "project.test_holds",
+        "min_level": 0,
+        "params": "`{\"test\"}`",
+        "names": [
+          "test"
         ]
       },
       {
@@ -13959,6 +14359,27 @@
               "id": "project.new_environment"
             },
             {
+              "id": "project.declare_component"
+            },
+            {
+              "id": "project.state_stood"
+            },
+            {
+              "id": "project.declare_region"
+            },
+            {
+              "id": "project.make_component_map"
+            },
+            {
+              "id": "project.compare_component_routes"
+            },
+            {
+              "id": "project.check_component_map"
+            },
+            {
+              "id": "project.derive_for_component"
+            },
+            {
               "id": "project.create_specification",
               "kinds": [
                 "random",
@@ -14077,6 +14498,27 @@
               ]
             },
             {
+              "id": "project.map_to_component"
+            },
+            {
+              "id": "project.map_tones",
+              "kinds": [
+                "random",
+                "random_and_tones",
+                "sine"
+              ]
+            },
+            {
+              "id": "project.take_axis"
+            },
+            {
+              "id": "project.correct_mass_loading",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
               "id": "project.add_derivation_step"
             }
           ]
@@ -14160,6 +14602,16 @@
                 "random",
                 "random_and_tones"
               ]
+            },
+            {
+              "id": "project.response_limits",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
+              "id": "project.derive_single_axis"
             },
             {
               "id": "project.add_derivation_step"
@@ -14354,6 +14806,9 @@
               ]
             },
             {
+              "id": "project.add_expansion_allowance"
+            },
+            {
               "id": "project.add_derivation_step"
             }
           ]
@@ -14537,6 +14992,15 @@
               "id": "project.withdraw_acceptance"
             },
             {
+              "id": "project.sheet_assumptions"
+            },
+            {
+              "id": "project.add_assumption"
+            },
+            {
+              "id": "project.take_back_assumption"
+            },
+            {
               "id": "project.issue_derivation"
             },
             {
@@ -14631,6 +15095,13 @@
             },
             {
               "id": "project.preview_lab_test",
+              "kinds": [
+                "random",
+                "random_and_tones"
+              ]
+            },
+            {
+              "id": "project.compare_component_test",
               "kinds": [
                 "random",
                 "random_and_tones"
@@ -15520,7 +15991,7 @@
               "name": "object",
               "label": "Object",
               "type": "enum",
-              "options_from": "objects:test_series|tailoring_policy|environment|derivation_record|article_model|report"
+              "options_from": "objects:test_series|tailoring_policy|environment|derivation_record|article_model|component|component_map|report"
             },
             {
               "name": "by",
@@ -15538,7 +16009,7 @@
         {
           "id": "project.issue_derivation",
           "title": "Issue Revision",
-          "summary": "Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose is approved by the person who issues it.",
+          "summary": "Freeze a derivation as the next revision and list its specification under the service life. The specification is the one the derivation ends in unless one is named, and one that others were made after is issued only by choice. What an agent chose, here or in a derivation this one rests on, is approved by the person who issues it, and recorded where it was chosen.",
           "params": [
             {
               "name": "derivation",
@@ -15753,7 +16224,8 @@
               "options": [
                 {
                   "value": "truncated",
-                  "label": "Truncated SVD"
+                  "label": "Truncated SVD",
+                  "help": "The tolerance is one over the largest condition number kept: 0.01 keeps 100. For a reference of zero cross terms with as many drives as controls, a cap near 100 in place of 1,000 lowered stress error by 7 to 8 dB in simulation, and with twice as many controls as drives by under 1 dB. That is not general advice to truncate at 100."
                 },
                 {
                   "value": "tikhonov",
@@ -16671,6 +17143,58 @@
           ]
         },
         {
+          "id": "project.add_expansion_allowance",
+          "title": "Add Expansion Allowance",
+          "summary": "An allowance in dB for the error of the map a component's records came through, for every band or by band, with its basis, as a level of its own between the profile and the margin. The form shows what was measured of that error by band: the check against a lab test, the gauges left out in turn, the share of the field the map carries, and how much it raises an error at the gauges. No amount is suggested. A matrix keeps its coherence and phase, a time history is raised in amplitude, and its shock response with it, and tones keep their phases.",
+          "params": [
+            {
+              "name": "specification",
+              "label": "Specification, mapped time history or tones",
+              "type": "enum",
+              "options_from": "objects:specification|time_history|sine_sweep_specification"
+            },
+            {
+              "name": "tones",
+              "label": "Its sines, for a floor with tones (blank: its own)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:sine_sweep_specification"
+            },
+            {
+              "name": "allowance",
+              "label": "Allowance in dB: one number, or a band in Hz to a line (\"20-100: 3\")",
+              "type": "string",
+              "default": "",
+              "reads": "bands are in Hz and amounts in dB",
+              "required_when": "the allowance is added",
+              "multiline": true
+            },
+            {
+              "name": "basis",
+              "label": "Basis of the allowance",
+              "type": "string",
+              "default": "",
+              "required_when": "the allowance is added",
+              "multiline": true
+            },
+            {
+              "name": "keep",
+              "label": "Keep",
+              "type": "boolean",
+              "default": false
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
+        },
+        {
           "id": "project.set_test_duration",
           "title": "Set Test Duration",
           "summary": "State how long the test runs at these levels, by the time a document asks for each axis or by your own. The levels do not change: to raise them for a shorter test, use Compress Test Time.",
@@ -16850,6 +17374,353 @@
               "default": ""
             }
           ]
+        },
+        {
+          "id": "project.sheet_assumptions",
+          "title": "Assumptions and Known Differences",
+          "summary": "The lines the specification sheet is signed with under this heading: those the findings say, with how many records each is of, and those a person or an agent added.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
+            }
+          ]
+        },
+        {
+          "id": "project.add_assumption",
+          "title": "Add Assumption or Known Difference",
+          "summary": "Add a line of your own to the list the specification sheet is signed with, beside those the findings say themselves. The sheet marks it as added, with who added it. It settles no finding and holds no issue.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
+            },
+            {
+              "name": "text",
+              "label": "Line, one sentence",
+              "type": "string"
+            },
+            {
+              "name": "kind",
+              "label": "It is",
+              "type": "enum",
+              "default": "assumption",
+              "options": [
+                {
+                  "value": "assumption",
+                  "label": "An assumption"
+                },
+                {
+                  "value": "known_difference",
+                  "label": "A known difference"
+                }
+              ]
+            },
+            {
+              "name": "by",
+              "label": "Added by",
+              "type": "string",
+              "default": "",
+              "required_when": "a person adds it"
+            }
+          ]
+        },
+        {
+          "id": "project.take_back_assumption",
+          "title": "Take Back Assumption or Known Difference",
+          "summary": "Take a line that was added off the list of a derivation that is not issued. The record keeps both acts. What the findings say themselves stays on the list.",
+          "params": [
+            {
+              "name": "derivation",
+              "label": "Derivation",
+              "type": "enum",
+              "options_from": "objects:derivation_record"
+            },
+            {
+              "name": "line",
+              "label": "Line, by its number or its words",
+              "type": "string"
+            },
+            {
+              "name": "by",
+              "label": "Taken back by",
+              "type": "string",
+              "default": "",
+              "required_when": "a person takes it back"
+            }
+          ]
+        },
+        {
+          "id": "project.declare_component",
+          "title": "Declare Component",
+          "summary": "Say what a specification is for, a component or a whole subsystem: the points it is mounted at, the point its motions are referred to, the points its own response is read at, and its mass where that is known. What is left out is said to be missing.",
+          "params": [
+            {
+              "name": "name",
+              "label": "Name",
+              "type": "string",
+              "default": "Component"
+            },
+            {
+              "name": "title",
+              "label": "Title",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry the nodes are of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry"
+            },
+            {
+              "name": "interface_points",
+              "label": "Interface points, one to a line",
+              "type": "string",
+              "reads": "a line each, \"Bolt 1: 101\" for a node of the geometry or \"Bolt 1: 0, -73, 38.1 mm\" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, \"0, -73, 38.1 mm\"",
+              "multiline": true
+            },
+            {
+              "name": "reference_point",
+              "label": "Reference point (x, y, z; blank: the center of the interface points)",
+              "type": "string",
+              "default": "",
+              "length": true,
+              "reads": "bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, \"0, -73, 38.1 mm\""
+            },
+            {
+              "name": "response_points",
+              "label": "Response points, one to a line (blank: none)",
+              "type": "string",
+              "default": "",
+              "reads": "a line each, \"Bolt 1: 101\" for a node of the geometry or \"Bolt 1: 0, -73, 38.1 mm\" for a place; the name may be left out. bare coordinates are in the project's display unit of length, in unless `units.system` has set another; or type the unit, \"0, -73, 38.1 mm\"",
+              "multiline": true
+            },
+            {
+              "name": "mass",
+              "label": "Mass (blank: not known)",
+              "type": "number",
+              "unit": "lb",
+              "quantity": "mass",
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\"",
+              "blank_ok": true
+            },
+            {
+              "name": "notes",
+              "label": "Notes",
+              "type": "string",
+              "default": ""
+            }
+          ]
+        },
+        {
+          "id": "project.state_stood",
+          "title": "Say What Stood in the Component's Place",
+          "summary": "Say what was mounted in the component's place when a source of an event was measured: the component itself, another unit of the same design, a mass simulator, or nothing. A source it is not stated of is shown as not stated.",
+          "params": [
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "environment",
+              "label": "Environment",
+              "type": "enum",
+              "options_from": "objects:environment"
+            },
+            {
+              "name": "event",
+              "label": "Event",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "label": "Source",
+              "type": "enum",
+              "options_from": "objects:psd|srs|time_history|sine_level|sine_level_set|specification|shock_specification|transient_specification|sine_sweep_specification"
+            },
+            {
+              "name": "stood",
+              "label": "In the component's place",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "component",
+                  "label": "The component itself"
+                },
+                {
+                  "value": "same_design",
+                  "label": "Another unit of the same design"
+                },
+                {
+                  "value": "mass_simulator",
+                  "label": "A mass simulator"
+                },
+                {
+                  "value": "nothing",
+                  "label": "Nothing"
+                }
+              ]
+            },
+            {
+              "name": "stand_in_mass",
+              "label": "Mass of the simulator (blank: not known)",
+              "type": "number",
+              "unit": "lb",
+              "quantity": "mass",
+              "reads": "a bare number is in the project's display unit of mass, lb unless `units.system` has set another; or type the unit, \"100 kg\"",
+              "blank_ok": true
+            }
+          ]
+        },
+        {
+          "id": "project.declare_region",
+          "title": "Declare Region",
+          "summary": "Name a set of channels on the system, such as the gauges on the box or on the mounting face, so that a reference is derived from those alone. A channel is named as the matrix names it, and the same region is read from any source.",
+          "params": [
+            {
+              "name": "name",
+              "label": "Name",
+              "type": "string",
+              "default": "Region"
+            },
+            {
+              "name": "source",
+              "label": "Pick channels from (blank: type them)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|srs|time_history|sine_level|sine_level_set|specification|shock_specification|transient_specification|sine_sweep_specification"
+            },
+            {
+              "name": "channels",
+              "label": "Channels, one to a line",
+              "type": "string",
+              "multiline": true,
+              "offers": "source.dofs"
+            },
+            {
+              "name": "notes",
+              "label": "Notes",
+              "type": "string",
+              "default": ""
+            }
+          ]
+        },
+        {
+          "id": "project.compare_component_test",
+          "title": "Compare Component Test with Field",
+          "summary": "What a component's test would do at its own response points, before it is run: each specification goes through FRFs of the component on its test fixture, from the motion of the base or from the shakers, and the response is set beside the field level mapped to the point, by band. For single-axis tests run one after another it takes the largest of them and the damage of all of them. It is a prediction, open loop, and as good as the FRFs: measured ones hold for the level they were measured at, and a model's are a model's. It changes nothing.",
+          "params": [
+            {
+              "name": "specification",
+              "label": "Specification of the component's test",
+              "type": "enum",
+              "options_from": "objects:specification|psd"
+            },
+            {
+              "name": "more",
+              "label": "With, one to a line (the tests along the other axes, run one after another)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "frfs",
+              "label": "FRFs of the component on its fixture, from its base or the shakers",
+              "type": "enum",
+              "options_from": "objects:frf"
+            },
+            {
+              "name": "field",
+              "label": "Field level at its response points (Response Limits, or a mapped record)",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "points",
+              "label": "Response points (DOFs, one to a line; blank: every one both have)",
+              "type": "string",
+              "default": "",
+              "multiline": true,
+              "offers": "field.dofs"
+            },
+            {
+              "name": "exponent",
+              "label": "Fatigue exponent, on the rms",
+              "type": "number",
+              "min": 1.0,
+              "max": 50.0,
+              "step": 0.5
+            },
+            {
+              "name": "test_seconds",
+              "label": "Time on each test (0: its own)",
+              "type": "number",
+              "unit": "s",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in s, whatever the project displays"
+            },
+            {
+              "name": "service_seconds",
+              "label": "Time in service (0: what the environment records)",
+              "type": "number",
+              "unit": "s",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in s, whatever the project displays"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
+          "id": "project.derive_for_component",
+          "title": "Derive for a Component",
+          "summary": "A component's own environment, made from the system's and a map to the component: the same events, each linked to its original, with each field record taken to the component. Map first, then derive: each record is mapped and the statistics are taken at the component. A shock, a sine or a replication is mapped as a time history, random as a matrix, and random with tones as both. A record with nothing the map can read is listed with what to do, and the rest go ahead. Run again, it brings that environment up to date: new records are added, those that rest on something changed are mapped again, and what a person did there is left and said.",
+          "params": [
+            {
+              "name": "environment",
+              "label": "Environment of the system (or a component's, to bring it up to date)",
+              "type": "enum",
+              "options_from": "objects:environment"
+            },
+            {
+              "name": "map",
+              "label": "Map to the component (blank: a component's environment keeps its own)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:component_map",
+              "required_when": "the environment is a system's"
+            },
+            {
+              "name": "name",
+              "label": "Name (blank: the component and the environment)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "keep",
+              "label": "Make it (else show it)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
         },
         {
           "id": "project.open_findings",
@@ -17486,9 +18357,554 @@
           ]
         },
         {
+          "id": "project.make_component_map",
+          "title": "Make Map to Component",
+          "summary": "How a component's motions are reached from the gauges of a region, a route for each band: a gauge that is there (direct), the gauges and the interface moving as one rigid body (rigid), the gauges fitted with the structure's mode shapes, a model's or a test's (modal), the FRFs of a lab test from its drives, or its matrix alone (measured), or of a model (predicted), what a lab test measured at the component, at the level of each field record (lab), the nearest gauge as it is (nearest), the highest level of the gauges with no coherence between targets (zone), or a level or factor a person states with its basis (stated). It shows first what each route can do for these gauges, and a split of the whole span with the reason for each band; type \"suggested\" to use it, alone or beside bands of your own, which it never changes. The rigid body is suggested up to 0.50 of the first elastic mode where that was measured or typed by a person, and 0.31 where it is a model's that nobody has checked; both are from studies in simulation. A band past that is made all the same, and the map says how far past. A modal band is the matrix Map Field to Control Points uses for the same shapes, gauges and modes. Name a matrix of the event to check it by leaving each point of gauges out. Name field matrices to see how much of their motion a band by FRFs carries. It is a prediction either way.",
+          "params": [
+            {
+              "name": "name",
+              "label": "Name (blank: the component and the region)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "region",
+              "label": "Region of the gauges",
+              "type": "enum",
+              "options_from": "objects:region"
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry the gauges are on",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry",
+              "required_when": "a band is rigid"
+            },
+            {
+              "name": "give",
+              "label": "Give",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "interface",
+                  "label": "The interface's motions"
+                },
+                {
+                  "value": "interface_points",
+                  "label": "Interface points"
+                },
+                {
+                  "value": "response_points",
+                  "label": "Response points"
+                },
+                {
+                  "value": "points",
+                  "label": "Interface and response points"
+                }
+              ]
+            },
+            {
+              "name": "bands",
+              "label": "Route of each band, one to a line (blank: show them, and \"suggested\": use what is suggested)",
+              "type": "string",
+              "default": "",
+              "reads": "a line each, \"20-60: rigid\", \"20-60: direct\", \"60-500: modal\", \"60-2000: measured\", \"60-2000: predicted\", \"60-2000: lab\", \"500-2000: nearest\", \"500-2000: zone\" or \"60-2000: stated 0.01 g^2/Hz\"; a route alone is every line, and \"suggested\" alone every line no other band takes. A stated band takes a level with its unit, or a factor on a gauge's density, \"stated 2 x 12Z+\", and \"and\" before a level for the rotations, \"0.5 (rad/s^2)^2/Hz\"",
+              "required_when": "the map is made",
+              "multiline": true
+            },
+            {
+              "name": "first_mode",
+              "label": "First elastic mode (blank: not known)",
+              "type": "number",
+              "unit": "Hz",
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays",
+              "blank_ok": true
+            },
+            {
+              "name": "shapes",
+              "label": "Mode shapes, a model's or a test's (read for the first mode too)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:shape_set",
+              "required_when": "a band is modal"
+            },
+            {
+              "name": "shapes_of",
+              "label": "The shapes are",
+              "type": "enum",
+              "default": "",
+              "options": [
+                {
+                  "value": "",
+                  "label": "As the shape set says"
+                },
+                {
+                  "value": "model",
+                  "label": "A model's"
+                },
+                {
+                  "value": "test",
+                  "label": "A test's"
+                }
+              ]
+            },
+            {
+              "name": "rule",
+              "label": "Which modes a modal band takes",
+              "type": "enum",
+              "default": "nearest",
+              "options": [
+                {
+                  "value": "nearest",
+                  "label": "The nearest, so many"
+                },
+                {
+                  "value": "factor",
+                  "label": "Those within a factor of the band"
+                }
+              ]
+            },
+            {
+              "name": "nearest",
+              "label": "Modes, nearest first",
+              "type": "integer",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "step": 1,
+              "shown_with": [
+                "rule",
+                "nearest"
+              ],
+              "required_when": "the modes of a band are the nearest to it"
+            },
+            {
+              "name": "factor",
+              "label": "Factor",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 100.0,
+              "step": 0.1,
+              "shown_with": [
+                "rule",
+                "factor"
+              ],
+              "required_when": "the modes of a band are those within a factor of it"
+            },
+            {
+              "name": "regularize",
+              "label": "Tikhonov weight for an unresolved modal band (0: refuse it)",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0
+            },
+            {
+              "name": "check",
+              "label": "Matrix of the event to check a modal band with (blank: not checked)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Error a modal band may have in that check",
+              "type": "number",
+              "unit": "dB",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "required_when": "a matrix to check a modal band with is named"
+            },
+            {
+              "name": "frfs",
+              "label": "FRFs, a lab test's from its drives or a model's, to the gauges and the component",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:frf|article_model",
+              "required_when": "a band is measured or predicted"
+            },
+            {
+              "name": "lab",
+              "label": "Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification",
+              "required_when": "a band is by the lab's gauges"
+            },
+            {
+              "name": "inverse",
+              "label": "How a band by FRFs holds a weak direction",
+              "type": "enum",
+              "default": "",
+              "options": [
+                {
+                  "value": "",
+                  "label": "As the conditioning asks"
+                },
+                {
+                  "value": "truncated",
+                  "label": "Drop it"
+                },
+                {
+                  "value": "tikhonov",
+                  "label": "Hold it down, by a Tikhonov weight"
+                }
+              ]
+            },
+            {
+              "name": "truncation",
+              "label": "Drop a direction under this share of the line's largest",
+              "type": "number",
+              "default": 0.01,
+              "min": 1e-9,
+              "max": 1.0
+            },
+            {
+              "name": "weight",
+              "label": "Tikhonov weight of a band by FRFs, a share of the line's largest squared",
+              "type": "number",
+              "default": 0.0001,
+              "min": 1e-15,
+              "max": 1.0
+            },
+            {
+              "name": "records",
+              "label": "Field matrices to hold the lab test and a band by FRFs against (one to a line)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "basis",
+              "label": "Basis of each stated level, one to a line",
+              "type": "string",
+              "default": "",
+              "required_when": "a band is stated",
+              "multiline": true
+            },
+            {
+              "name": "keep",
+              "label": "Make it (else show it)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
+        },
+        {
+          "id": "project.map_to_component",
+          "title": "Map to Component",
+          "summary": "Measured matrices, or time histories, taken from the gauges to the component by a map made before, one for each named. A history goes through the bands that give a waveform (direct, rigid, modal, measured, predicted) up to the first that gives a level alone, with no delay added and not across a gap, and says where it stops. Do this before the reference is derived. What a rigid body, mode shapes, FRFs or a stated level reached is a prediction and is marked so, with the route of each band; what a gauge at the target gave is that gauge's own.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Field matrix or time history, at the gauges",
+              "type": "enum",
+              "options_from": "objects:psd|specification|time_history"
+            },
+            {
+              "name": "more",
+              "label": "And these, mapped alike (one to a line)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
+          "id": "project.check_component_map",
+          "title": "Check Map Against the Lab Test",
+          "summary": "Apply a map to a lab test's own matrix and compare what it gives with what the lab measured at the component, by band and by check point: the error in level, in coherence and in phase, with the worst point named. It says what the check rests on, how the lab's level compares with the field's, and for a rigid band how well the gauges fit a rigid body and, by mode shapes, how far the interface leaves it. The map holds the check. A map that misses is still usable, and says so wherever it is used.",
+          "params": [
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "against",
+              "label": "Lab test's matrix, at the gauges and at the component",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "fitted_on",
+              "label": "Run the map was fitted on (blank: as the map says itself)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "records",
+              "label": "Field records of the event, to compare its level with (one to a line)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "shapes",
+              "label": "Mode shapes for the rigid body's reach (blank: the map's own)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:shape_set"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Error a check point may have (this project's own default)",
+              "type": "number",
+              "unit": "dB",
+              "default": 3.0,
+              "min": 0.1,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\""
+            }
+          ]
+        },
+        {
+          "id": "project.compare_component_routes",
+          "title": "Compare Routes",
+          "summary": "Take one matrix to the component by every route that can run, a gauge that is there, a rigid body, the nearest gauge as it is, each set of mode shapes named, a lab test's or a model's FRFs and the lab's own gauges, and show by band how far apart their levels are. Two routes that rest on different things and agree are evidence for both; two that disagree say that one is off. It makes no map and changes nothing.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Field matrix, at the gauges",
+              "type": "enum",
+              "options_from": "objects:psd|specification"
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "region",
+              "label": "Region of the gauges",
+              "type": "enum",
+              "options_from": "objects:region"
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry the gauges are on",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry",
+              "required_when": "a band is rigid"
+            },
+            {
+              "name": "give",
+              "label": "Give",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "interface",
+                  "label": "The interface's motions"
+                },
+                {
+                  "value": "interface_points",
+                  "label": "Interface points"
+                },
+                {
+                  "value": "response_points",
+                  "label": "Response points"
+                },
+                {
+                  "value": "points",
+                  "label": "Interface and response points"
+                }
+              ]
+            },
+            {
+              "name": "shapes",
+              "label": "Mode shapes to try, a set to a line (blank: none)",
+              "type": "string",
+              "default": "",
+              "multiline": true
+            },
+            {
+              "name": "rule",
+              "label": "Which modes a modal band takes",
+              "type": "enum",
+              "default": "nearest",
+              "options": [
+                {
+                  "value": "nearest",
+                  "label": "The nearest, so many"
+                },
+                {
+                  "value": "factor",
+                  "label": "Those within a factor of the band"
+                }
+              ]
+            },
+            {
+              "name": "nearest",
+              "label": "Modes, nearest first (0: as Make Map to Component suggests)",
+              "type": "integer",
+              "default": 0,
+              "min": 0,
+              "max": 1000,
+              "step": 1,
+              "shown_with": [
+                "rule",
+                "nearest"
+              ]
+            },
+            {
+              "name": "factor",
+              "label": "Factor (0: as Make Map to Component suggests)",
+              "type": "number",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 100.0,
+              "step": 0.1,
+              "shown_with": [
+                "rule",
+                "factor"
+              ]
+            },
+            {
+              "name": "frfs",
+              "label": "FRFs, a lab test's from its drives or a model's, to the gauges and the component",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:frf|article_model",
+              "required_when": "a band is measured or predicted"
+            },
+            {
+              "name": "lab",
+              "label": "Lab test's matrix, at the gauges and at the component (with no FRFs, a measured band is estimated from it)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd|specification",
+              "required_when": "a band is by the lab's gauges"
+            },
+            {
+              "name": "bands",
+              "label": "Bands to compare over (blank: an octave at a time)",
+              "type": "string",
+              "default": "",
+              "reads": "bands are in Hz"
+            },
+            {
+              "name": "allowed_db",
+              "label": "Difference two routes may have (this project's own default)",
+              "type": "number",
+              "unit": "dB",
+              "default": 3.0,
+              "min": 0.1,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\""
+            }
+          ]
+        },
+        {
+          "id": "project.map_tones",
+          "title": "Map Tones to Component",
+          "summary": "The tones of an event at the gauges, each amplitude and phase taken to the component by a map made before, at the tone's frequency or along its range where it drifts. A map by FRFs is noisy at one line, so it is averaged over a width about the tone, and the spread over that width is shown. A tone in a band that gives a level alone is left out and said. The largest amplitude in any direction is shown beside those of the three axes, with a finding where it is over all of them by more than 1 dB, this project's own choice. The result is a sine specification, for Add Tones to Floor or the Sine stages.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Tones at the gauges",
+              "type": "enum",
+              "options_from": "objects:sine_sweep_specification"
+            },
+            {
+              "name": "map",
+              "label": "Map to the component",
+              "type": "enum",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "width_percent",
+              "label": "Width a map by FRFs is averaged over about each tone (% of its frequency; this project's own choice)",
+              "type": "number",
+              "default": 2.0,
+              "min": 0.0,
+              "max": 50.0
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
+          "id": "project.correct_mass_loading",
+          "title": "Correct Mass Loading",
+          "summary": "A record measured with nothing in the component's place, as a model says the mount would move with the component on it: each line divided by the squared magnitude of one plus the ratio of the component's apparent weight to the structure's (NASA-HDBK-7005, equation 6.20). It is of one record's own spectrum along one axis, before any limit is taken, and the result is marked a model's prediction. The record stays as it was beside it.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Spectrum of one record, along one axis",
+              "type": "enum",
+              "options_from": "objects:psd"
+            },
+            {
+              "name": "component",
+              "label": "Component that was not there",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "item",
+              "label": "Apparent weight of the component at its mount (force per acceleration, or the reverse)",
+              "type": "enum",
+              "options_from": "objects:frf"
+            },
+            {
+              "name": "structure",
+              "label": "Apparent weight of the structure at the mount, with nothing on it",
+              "type": "enum",
+              "options_from": "objects:frf"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
           "id": "project.derive_reference_matrix",
           "title": "Derive Reference Matrix",
-          "summary": "A reference matrix for several shakers from measured cross-spectral matrices, by the outline of MIL-STD-810H Method 527.2 Annex E. The records' matrices are averaged with their weights, the levels compressed in time and given a margin, and held to 3 dB above the highest measured. A pair whose coherence cannot be told from noise is set to zero, and a matrix that is not positive definite is repaired; each is reported. The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Going past the cap needs a person's acceptance with a reason, recorded in the derivation first. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.",
+          "summary": "A reference matrix for several shakers from measured cross-spectral matrices, by the outline of MIL-STD-810H Method 527.2 Annex E. The records' matrices are averaged with their weights, the levels compressed in time and given a margin, and held to 3 dB above the highest measured. A pair whose coherence cannot be told from noise is set to zero, and a matrix that is not positive definite is repaired; each is reported. The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low, taken alone, is reported, and nothing is added for it. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or more events differed in level by 3 or 6 dB, because the average also lowers coherence, and 1 to 4 dB low for 4 to 20 events of equal level. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) it did not under-test where the base motion was met. A laboratory's drive estimate can still leave parts of the structure short under any rule. It is not held above the highest measured level unless a hold is entered, and held it can be under the damage-equivalent level. A hold takes away what the sum is chosen for and can leave places short: in simulation, held at 3 dB, 5 to 17 percent of missions had a part of the structure over 1 dB short, and a mean error near zero can hide it. Its excess grows with the number of events of similar level: in simulation about 1 to 1.5 dB in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at twenty. The result states the excess at each control for the records at hand, which is a difference in level at the controls and not the excess in stress in the structure. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The annex's 3 dB cap is not applied to it. To hold it, enter how many dB above the highest measured level it may stand: blank is not held, 3 is the annex's own figure for its average, and the sheet says the figure and who entered it. The coherence rules act on it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. Going past the annex's cap on its average needs a person's acceptance with a reason, recorded in the derivation first. Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here.",
           "params": [
             {
               "name": "source",
@@ -17643,7 +19059,26 @@
               "name": "lift_cap",
               "label": "Go past the 3 dB cap, as accepted",
               "type": "boolean",
-              "default": false
+              "default": false,
+              "shown_with": [
+                "combine_by",
+                "",
+                "annex"
+              ]
+            },
+            {
+              "name": "hold_db",
+              "label": "Hold at this many dB above the highest measured level (blank: not held; the annex's own cap: 3)",
+              "type": "number",
+              "unit": "dB",
+              "min": 0.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "combine_by",
+                "damage_weighted"
+              ],
+              "blank_ok": true
             },
             {
               "name": "coherence_confidence",
@@ -18161,7 +19596,7 @@
         {
           "id": "project.derive_table_reference",
           "title": "Reference in Table Coordinates",
-          "summary": "The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low is reported, and nothing is added for it. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Before the caps and the coherence rules, and for a fatigue exponent of 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. Held at a cap the sum can be under the damage-equivalent level. Its excess grows with the number of events of similar level, and the result states the excess at each control for the records at hand. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The 3 dB cap and the coherence rules hold it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not.",
+          "summary": "The motions of a reference point fitted to the sensors on a rigid part, as a reference with its response transformation. Mark each motion specified, limited or free, and take the level of each specified one from the data, set it, or set it to zero. The rigid misfit at the gauges, sensors nothing checks and motions poorly resolved are reported; six sensors cannot check themselves. A small misfit at the gauges does not show the motion is right where there is no gauge. Where the records' phases differ, the averaged matrix shows less coherence than a typical record, and a reference rebuilt on it inherits that; how far they agree is reported for each pair. By the annex's method: The records' power is averaged by time and the time ratio applied to that, which equals a record-by-record Miner sum only when the records have the same level. How far each channel reads low, taken alone, is reported, and nothing is added for it. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) the average read 2.7 to 4.9 dB low in stress where four or more events differed in level by 3 or 6 dB, because the average also lowers coherence, and 1 to 4 dB low for 4 to 20 events of equal level. Where events differ in level, run them in turn where the controller and the schedule allow. In one run, that needs a controller that can change its reference during the run, and whether it is accepted is for the program to settle. Otherwise take their damage-weighted sum as the single specification, with its excess stated. Damage axis by axis is not offered as a default. This is this project's reading of simulated results, not a tested procedure. No way of combining several events is chosen for you. Records can be combined by their damage-weighted sum instead. Each event's records are averaged first, so the answer does not depend on how many were taken. Each event's whole matrix is then multiplied by (its exposure / the test time)^(2/b) and the results are summed. The damage-weighted sum is not the procedure of MIL-STD-810H Method 527.2 Annex E. Where it is not held, no coherence rule has changed it and the fatigue exponent is 2 or more, it never gives less narrowband damage at any one linear response than running each event with its own matrix in the same setup. It does not make up for a mounting that differs from the field's. This holds when the exponent used is the material's own. In a test shorter than service, a larger exponent than the material's gives less damage than the events it replaces. Each event is taken by its average. In this project's simulated study (two families of 24 simulated structures, missions of 2 to 20 events, simulated only, not yet published) it did not under-test where the base motion was met. A laboratory's drive estimate can still leave parts of the structure short under any rule. It is not held above the highest measured level unless a hold is entered, and held it can be under the damage-equivalent level. A hold takes away what the sum is chosen for and can leave places short: in simulation, held at 3 dB, 5 to 17 percent of missions had a part of the structure over 1 dB short, and a mean error near zero can hide it. Its excess grows with the number of events of similar level: in simulation about 1 to 1.5 dB in stress at two events of equal level, 2 to 3 at four, 4 to 5.5 at ten and 5 to 7.5 at twenty. The result states the excess at each control for the records at hand, which is a difference in level at the controls and not the excess in stress in the structure. A published alternative, not implemented here, sums the events' multi-input damage spectra and adjusts the autospectra until the test matches, with phase and coherence averaged by damage potential, as described in Proner and Mucchi (2026). It aims at equal damage, where the sum used here is simpler and errs high. The annex's 3 dB cap is not applied to it. To hold it, enter how many dB above the highest measured level it may stand: blank is not held, 3 is the annex's own figure for its average, and the sheet says the figure and who entered it. The coherence rules act on it too, and no event's density is raised more than 4 times. Either way, the result gives for each channel the dB between the two and the dB of each over the level that does the events' damage. That level is exact for one control taken alone; no single matrix gives it for every combination of controls, so the sum is a bound. Every level change is applied to the whole matrix, with ordinary coherence and phase kept, as the annex's Step 10 and its example describe. Step 8 read word for word would leave the cross-spectral terms alone, which for 3 dB asked delivers 1.46 dB at the median stress point on one simulated model and 2.76 dB on another (simulated, linear, a regularized drive estimate, more controls than drives). Where the control points are not where the gauges were, map each record's matrix to them first (Map Field to Control Points, listed at Reduce), and give the mapped ones here. A limited motion is held in the test only when the setup asks for it. Its ceiling is written in a side file beside the reference, which MIMO Random reads. Switch it on there, under Limits on Combinations of Controls. It is off until then. Only the random module for several shakers reads a response transformation today; the sine, shock, replication and mixed modules for several shakers do not. A component's own interface motions, as a map gives them, are taken as they are, rotations with them: leave the geometry and the reference point blank.",
           "params": [
             {
               "name": "source",
@@ -18186,10 +19621,19 @@
               "multiline": true
             },
             {
-              "name": "geometry",
-              "label": "Geometry of the sensors",
+              "name": "region",
+              "label": "Region to read (blank: every channel)",
               "type": "enum",
-              "options_from": "objects:geometry"
+              "default": "",
+              "options_from": "objects:region"
+            },
+            {
+              "name": "geometry",
+              "label": "Geometry of the sensors (blank: the source is a component's own interface motions)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:geometry",
+              "required_when": "the source is of sensors"
             },
             {
               "name": "reference_point",
@@ -18548,7 +19992,26 @@
               "name": "lift_cap",
               "label": "Go past the 3 dB cap, as accepted",
               "type": "boolean",
-              "default": false
+              "default": false,
+              "shown_with": [
+                "combine_by",
+                "",
+                "annex"
+              ]
+            },
+            {
+              "name": "hold_db",
+              "label": "Hold at this many dB above the highest measured level (blank: not held; the annex's own cap: 3)",
+              "type": "number",
+              "unit": "dB",
+              "min": 0.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "combine_by",
+                "damage_weighted"
+              ],
+              "blank_ok": true
             },
             {
               "name": "statistic",
@@ -18760,6 +20223,13 @@
               "type": "string",
               "default": "",
               "multiline": true
+            },
+            {
+              "name": "region",
+              "label": "Region to read (blank: every channel)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:region"
             },
             {
               "name": "shapes",
@@ -20196,6 +21666,12 @@
               "blank_ok": true
             },
             {
+              "name": "resonances",
+              "label": "Resonances of the component on its mount, in Hz (blank: not known)",
+              "type": "string",
+              "default": ""
+            },
+            {
               "name": "dof",
               "label": "Written at DOF (blank: the source's)",
               "type": "string",
@@ -20531,6 +22007,200 @@
               "default": ""
             }
           ]
+        },
+        {
+          "id": "project.response_limits",
+          "title": "Response Limits",
+          "summary": "A ceiling at a point whose response a test must not pass, or a level a point is only watched against, from the records at that point by the limit statistics a reference has. For a component they are the system's records as its map took them there, and say so. No test module reads these levels: a ceiling is not held in the test, and is reported after the run, as a watched level is. Name this object as the profile of a limit channel in the report's test requirement.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Cross-spectral matrix",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:psd",
+              "required_when": "no events are combined"
+            },
+            {
+              "name": "more",
+              "label": "With (blank: the first alone)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "combine_events",
+              "label": "Combine these events of the environment (one to a line; blank: only the matrices named)",
+              "type": "string",
+              "default": "",
+              "suggest": "project.suggest_events",
+              "multiline": true
+            },
+            {
+              "name": "limited",
+              "label": "Points with a ceiling (DOFs, one to a line)",
+              "type": "string",
+              "default": "",
+              "required_when": "no point is watched",
+              "multiline": true,
+              "offers": "source.dofs"
+            },
+            {
+              "name": "watched",
+              "label": "Points only watched (DOFs, one to a line)",
+              "type": "string",
+              "default": "",
+              "required_when": "no point has a ceiling",
+              "multiline": true,
+              "offers": "source.dofs"
+            },
+            {
+              "name": "quantity",
+              "label": "Quantity",
+              "type": "enum",
+              "default": "acceleration",
+              "options": [
+                {
+                  "value": "acceleration",
+                  "label": "Acceleration"
+                },
+                {
+                  "value": "velocity",
+                  "label": "Velocity"
+                },
+                {
+                  "value": "displacement",
+                  "label": "Displacement"
+                },
+                {
+                  "value": "force",
+                  "label": "Force"
+                }
+              ]
+            },
+            {
+              "name": "adders",
+              "label": "Uncertainty, one per matrix [dB] (blank: the event's)",
+              "type": "string",
+              "default": "",
+              "reads": "a bare number is in dB; or type it, \"3 dB, 2 dB\""
+            },
+            {
+              "name": "low",
+              "label": "From (0: the lowest stated at Screen, else the first line)",
+              "type": "number",
+              "unit": "Hz",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays"
+            },
+            {
+              "name": "high",
+              "label": "To (0: the last line)",
+              "type": "number",
+              "unit": "Hz",
+              "default": 0.0,
+              "min": 0.0,
+              "reads": "a bare number is in Hz, whatever the project displays"
+            },
+            {
+              "name": "statistic",
+              "label": "Limit",
+              "type": "enum",
+              "default": "tolerance",
+              "options": [
+                {
+                  "value": "tolerance",
+                  "label": "Tolerance limit"
+                },
+                {
+                  "value": "distribution_free",
+                  "label": "Distribution-free"
+                },
+                {
+                  "value": "mean_k",
+                  "label": "Mean plus k sigma"
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope"
+                }
+              ]
+            },
+            {
+              "name": "coverage",
+              "label": "Coverage",
+              "type": "number",
+              "default": 0.95,
+              "min": 0.5,
+              "max": 0.999,
+              "step": 0.01,
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
+            },
+            {
+              "name": "confidence",
+              "label": "Confidence",
+              "type": "number",
+              "default": 0.5,
+              "min": 0.5,
+              "max": 0.999,
+              "step": 0.05,
+              "reads": "a share of one, 0.95, or a percentage, \"95 %\" or 95",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "distribution_free"
+              ]
+            },
+            {
+              "name": "k",
+              "label": "k",
+              "type": "number",
+              "default": 2.0,
+              "min": 0.0,
+              "max": 20.0,
+              "step": 0.1,
+              "shown_with": [
+                "statistic",
+                "mean_k"
+              ]
+            },
+            {
+              "name": "sigma_db",
+              "label": "Std. dev. stated (0: from the records)",
+              "type": "number",
+              "unit": "dB",
+              "default": 0.0,
+              "min": 0.0,
+              "max": 30.0,
+              "step": 0.5,
+              "reads": "a bare number is in dB; or type it, \"3 dB\"",
+              "shown_with": [
+                "statistic",
+                "tolerance",
+                "mean_k"
+              ],
+              "required_when": "a tolerance limit rests on one record"
+            },
+            {
+              "name": "count_repeats",
+              "label": "Count parts of one record as repeats",
+              "type": "boolean",
+              "default": false
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
         },
         {
           "id": "project.compare_revisions",
@@ -23241,6 +24911,242 @@
           "previews": true
         },
         {
+          "id": "project.derive_single_axis",
+          "title": "Derive Single-Axis Specifications",
+          "summary": "From the mapped records of a component's environment, what a test along X, Y or Z is derived from: for each axis an environment of its own, with one spectrum of each record, which the Random stages take as they take any field spectrum, and one time history of each shock or replication, which their stages take the same way. The way an axis is taken from the interface is a choice, and the envelope over the interface points is the default and not a finding. What testing one axis at a time leaves out is shown by band before anything is made, and goes with each specification. Run again, it brings the axes up to date and leaves what a person did.",
+          "params": [
+            {
+              "name": "environment",
+              "label": "Environment of the component (or of one axis, to bring it up to date)",
+              "type": "enum",
+              "options_from": "objects:environment"
+            },
+            {
+              "name": "axes",
+              "label": "Axes of the interface's reference frame (\"X, Y, Z\"; blank: all three, or the one of the environment)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "way",
+              "label": "Way of taking the axis from a matrix",
+              "type": "enum",
+              "default": "envelope",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points, which move more than the reference point. In the simulated study: under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family, where it and the average came nearer than the envelope."
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope over the interface points (the default, and not a finding)",
+                  "help": "Keeps: the highest point at every frequency. Gives up: that no one point has every peak: the line is over the motion of each of them. In the simulated study: came nearest on the box family, and over-tested by about 6.5 dB on the frame family."
+                },
+                {
+                  "value": "average",
+                  "label": "Average over the interface points",
+                  "help": "Keeps: the mean power of the points, what the rotations add included. Gives up: the points that move more than the average. In the simulated study: came nearer than the envelope on the frame family."
+                },
+                {
+                  "value": "zone",
+                  "label": "Statistical limit over the interface points as one zone",
+                  "help": "Keeps: the scatter from point to point, with that from record to record. Gives up: which point was which, and that the points of one record are not independent of each other. In the simulated study: not tried in the study."
+                },
+                {
+                  "value": "response",
+                  "label": "Matched to the component's response (not available here)",
+                  "help": "Keeps: the response the component had in service. Gives up: the motion of the interface itself. In the simulated study: over-tested by about 11 dB on the frame family, and was not tried on the box family. It is not available here: it needs the component on its test fixture, measured or modeled, from the motion of the base along each axis to the component's response points, and the field of every record at those points. Compare Component Test with Field shows how near a test taken another way comes to the response."
+                }
+              ]
+            },
+            {
+              "name": "cross_axis",
+              "label": "Motion along the other axes in the test",
+              "type": "enum",
+              "default": "limited",
+              "options": [
+                {
+                  "value": "limited",
+                  "label": "Limited at the mapped level"
+                },
+                {
+                  "value": "free",
+                  "label": "Free"
+                }
+              ]
+            },
+            {
+              "name": "history_way",
+              "label": "Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform)",
+              "type": "enum",
+              "default": "every_point",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points."
+                },
+                {
+                  "value": "point",
+                  "label": "One interface point",
+                  "help": "Keeps: the motion that point had, what the rotations add included. Gives up: the points that move more than it."
+                },
+                {
+                  "value": "every_point",
+                  "label": "Every interface point, each a record of its own (the default, and not a finding)",
+                  "help": "Keeps: every point's motion, for a limit over the points and the records together. Gives up: which point was which, once a limit is taken, and that the points of one record are not independent of each other. A shock is enveloped over them by its response spectra; one waveform to play is one of them."
+                }
+              ]
+            },
+            {
+              "name": "point",
+              "label": "Interface point, by its name (for one interface point)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "keep",
+              "label": "Make them (else show them)",
+              "type": "boolean",
+              "default": false
+            }
+          ],
+          "previews": true,
+          "commits": "keep"
+        },
+        {
+          "id": "project.take_axis",
+          "title": "Take One Axis",
+          "summary": "One axis of a component's interface from one matrix of its motion, from a mapped time history or from mapped tones. Of a matrix it is the spectrum of the translation of the reference point, or the interface points' envelope, average or every one of them for a limit over the points as one zone. Of a history or tones it is the motion itself, of the reference point, of one interface point or of every one as a record of its own. It says which motions of the interface a test along one axis leaves out. Derive Single-Axis Specifications runs it on every record of an environment.",
+          "params": [
+            {
+              "name": "source",
+              "label": "Matrix, time history or tones of the interface",
+              "type": "enum",
+              "options_from": "objects:psd|specification|time_history|sine_sweep_specification"
+            },
+            {
+              "name": "component",
+              "label": "Component",
+              "type": "enum",
+              "options_from": "objects:component"
+            },
+            {
+              "name": "axis",
+              "label": "Axis",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "Z",
+                  "label": "Z"
+                }
+              ]
+            },
+            {
+              "name": "way",
+              "label": "Way of taking the axis from a matrix",
+              "type": "enum",
+              "default": "envelope",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points, which move more than the reference point. In the simulated study: under-tested by about 6.0 dB on the box family and 3.6 dB on the frame family, where it and the average came nearer than the envelope."
+                },
+                {
+                  "value": "envelope",
+                  "label": "Envelope over the interface points (the default, and not a finding)",
+                  "help": "Keeps: the highest point at every frequency. Gives up: that no one point has every peak: the line is over the motion of each of them. In the simulated study: came nearest on the box family, and over-tested by about 6.5 dB on the frame family."
+                },
+                {
+                  "value": "average",
+                  "label": "Average over the interface points",
+                  "help": "Keeps: the mean power of the points, what the rotations add included. Gives up: the points that move more than the average. In the simulated study: came nearer than the envelope on the frame family."
+                },
+                {
+                  "value": "zone",
+                  "label": "Statistical limit over the interface points as one zone",
+                  "help": "Keeps: the scatter from point to point, with that from record to record. Gives up: which point was which, and that the points of one record are not independent of each other. In the simulated study: not tried in the study."
+                },
+                {
+                  "value": "response",
+                  "label": "Matched to the component's response (not available here)",
+                  "help": "Keeps: the response the component had in service. Gives up: the motion of the interface itself. In the simulated study: over-tested by about 11 dB on the frame family, and was not tried on the box family. It is not available here: it needs the component on its test fixture, measured or modeled, from the motion of the base along each axis to the component's response points, and the field of every record at those points. Compare Component Test with Field shows how near a test taken another way comes to the response."
+                }
+              ]
+            },
+            {
+              "name": "cross_axis",
+              "label": "Motion along the other axes in the test",
+              "type": "enum",
+              "default": "limited",
+              "options": [
+                {
+                  "value": "limited",
+                  "label": "Limited at the mapped level"
+                },
+                {
+                  "value": "free",
+                  "label": "Free"
+                }
+              ]
+            },
+            {
+              "name": "history_way",
+              "label": "Way of taking the axis from a time history or tones (an envelope and an average are of spectra, and have no waveform)",
+              "type": "enum",
+              "default": "every_point",
+              "options": [
+                {
+                  "value": "reference_point",
+                  "label": "Translation of the reference point",
+                  "help": "Keeps: the motion of the interface as a whole. Gives up: what the rotations do at the points."
+                },
+                {
+                  "value": "point",
+                  "label": "One interface point",
+                  "help": "Keeps: the motion that point had, what the rotations add included. Gives up: the points that move more than it."
+                },
+                {
+                  "value": "every_point",
+                  "label": "Every interface point, each a record of its own (the default, and not a finding)",
+                  "help": "Keeps: every point's motion, for a limit over the points and the records together. Gives up: which point was which, once a limit is taken, and that the points of one record are not independent of each other. A shock is enveloped over them by its response spectra; one waveform to play is one of them."
+                }
+              ]
+            },
+            {
+              "name": "point",
+              "label": "Interface point, by its name (for one interface point)",
+              "type": "string",
+              "default": ""
+            },
+            {
+              "name": "map",
+              "label": "Map it came through (blank: none)",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:component_map"
+            },
+            {
+              "name": "derivation",
+              "label": "Step of",
+              "type": "enum",
+              "default": "",
+              "options_from": "objects:derivation_record"
+            }
+          ],
+          "previews": true
+        },
+        {
           "id": "project.import_article_model",
           "title": "Import Article Model",
           "summary": "Read a measured model of a test article from its folder, and the ledger of its checks from a file when there is one. A model with no check on its own setup is not taken as current.",
@@ -25032,7 +26938,7 @@
             },
             {
               "name": "dof",
-              "label": "Written at DOF (blank: the source's)",
+              "label": "Written at DOF, or several (\"1Z+, 2Z+\"; blank: the source's)",
               "type": "string",
               "default": "",
               "offers": "source.dofs"

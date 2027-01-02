@@ -136,6 +136,7 @@ fn sweep_cfg(band: (f64, f64), rate: SweepRate, profile: SineProfile) -> SineTes
         metadata: Vec::new(),
         law_guards: None,
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -724,7 +725,9 @@ fn rstd_phase_hold() {
 fn rstd_dwell_entry_does_not_spuriously_abort() {
     // On the RSTD Capture -> Dwell transition the probe has FROZEN the drive at the
     // (off-resonance) band.0 level and BYPASSED feedforward, so the response rings
-    // at ~Q*target (26 dB at Q=20). Before the fix the settle window was re-opened
+    // at ~Q*target: 14 dB over at the Q of 5 here. (A Q of 20 started from the fixed
+    // 0.05 V, 11 dB under the target, and rang as far over; from the drive the gain
+    // asks for it passes the raw-sample watchdog during the search.) Before the fix the settle window was re-opened
     // ONLY on a ladder LEVEL change - the Capture -> Dwell transition is not a
     // level change - so the high-side scalar abort / limit abort / kinematic
     // monitor armed immediately at Dwell entry with no settle window, and the servo
@@ -751,7 +754,7 @@ fn rstd_dwell_entry_does_not_spuriously_abort() {
     });
     cfg.control_tick_frames = 32;
     cfg.coherence_floor = 0.0;
-    let svc = sine_svc(cfg, table_1ctrl(), sim_cfg(250.0, 20.0, fs), None).unwrap();
+    let svc = sine_svc(cfg, table_1ctrl(), sim_cfg(250.0, 5.0, fs), None).unwrap();
     let svc = run_full_auto(svc, 400);
 
     // No spurious abort at Dwell entry: the run must NOT be in the Aborted state,

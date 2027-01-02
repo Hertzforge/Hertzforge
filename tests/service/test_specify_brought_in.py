@@ -9,6 +9,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.brought_in import acts, waits
+from hertzforge.core.component_map import ComponentMap
 from hertzforge.core.environment import content_hash
 from hertzforge.core.report import Report
 from hertzforge.service import projects
@@ -40,6 +41,14 @@ def signed():
     project, _ = st.state('tailor')
     Client(project).do('sign_test_series', policy='Policy', series='Series',
                        phase='before_measuring', by='A. Person')
+    # a component, and what a person says stood in its place
+    project.new_component('Box', interface=[{'xyz': [0.0, 0.0, 0.0]}])
+    project['Box'].state_stood('Life', 'Cruise', 'Flight 1', 'mass_simulator',
+                               by={'by': 'person', 'name': 'A. Person'})
+    # and a map to it whose one level a person stated
+    project.add('Map', ComponentMap('interface', (), ('X',), [
+        {'low': 0.0, 'route': 'stated', 'stated': [{'level': 0.01, 'unit': 'g^2/Hz'}],
+         'basis': 'Judged', 'chosen': {'by': 'person', 'name': 'A. Person'}}]))
     return project
 
 

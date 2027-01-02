@@ -153,6 +153,8 @@ pub fn part_facts(w: &WireMixed) -> Vec<PartFacts> {
 /// Everything the state and the live frame say, as the run last published it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MixedView {
+    /// The inputs' recent samples and spectra, kept for the plots.
+    pub history: Option<Arc<crate::history::History>>,
     pub run_id: String,
     pub title: String,
     pub state: State,
@@ -182,6 +184,9 @@ pub struct MixedView {
     /// The composite's reference rms, g (the configuration's, at the level).
     pub reference_rms_g: f64,
     pub identification: Option<IdentFacts>,
+    /// Each limited channel and whether its limit will hold the drive down
+    /// ([`crate::limit_review::row`]), known with the identification.
+    pub limit_review: Vec<Value>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
     /// The pre-run checks, once the identification is done.
@@ -409,7 +414,7 @@ pub fn end_json(e: &End) -> Value {
     })
 }
 
-fn ident_json(i: &IdentFacts) -> Value {
+fn ident_json(i: &IdentFacts, limits: &[Value]) -> Value {
     json!({
         "level_db": num(i.level_db),
         "band_coherence": num(round(i.band_coherence, 4)),
@@ -417,6 +422,7 @@ fn ident_json(i: &IdentFacts) -> Value {
         "lag_frames": i.lag_frames,
         "trusted_frac": num(round(i.trusted_frac, 4)),
         "passed": i.passed,
+        "limits": limits,
     })
 }
 
@@ -456,7 +462,7 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
         "limiting": limiting(v),
         "parts": parts_json(v),
         "total": total_json(v),
-        "identification": v.identification.as_ref().map_or(Value::Null, ident_json),
+        "identification": v.identification.as_ref().map_or(Value::Null, |i| ident_json(i, &v.limit_review)),
         "law": v.law.as_ref().map_or(Value::Null, |l| json!({
             "floor": role_json(&l.floor),
             "tones": role_json(&l.tones),
@@ -866,6 +872,8 @@ pub fn on_band(mut d: MixedDisplay, band: Option<(f64, f64)>) -> MixedDisplay {
         cut(&mut c.residual, n, &r);
     }
     cut(&mut d.excluded, n, &r);
+    cut(&mut d.held_by, n, &r);
+    cut(&mut d.held_error_db, n, &r);
     if let Some(id) = &mut d.identification {
         cut(&mut id.h_mag2, n, &r);
         cut(&mut id.coherence, n, &r);
@@ -991,6 +999,75 @@ pub fn residual_view(v: &MixedView, d: &MixedDisplay, arrays: &mut Arrays) -> Va
         "Residual",
         ("Residual", Role::Measured, &d.residual),
         arrays,
+    )
+}
+
+/// The **Control Error** view: the floor's estimate against its reference on each line, and each
+/// tone's and band's own error at its frequency ([`views::control_error`]). The lines a part
+/// covers are left out of the floor, as its control leaves them out, and where a limit channel
+/// held the floor and the bands down, that channel against its limit stands in their place.
+pub fn control_error_view(v: &MixedView, d: &MixedDisplay, arrays: &mut Arrays) -> Value {
+    let of_reference = |y: &[f32]| -> Vec<f64> {
+        y.iter()
+            .zip(&d.reference)
+            .map(|(y, r)| views::error_of(f64::from(*y), f64::from(*r), 10.0))
+            .collect()
+    };
+    let points = centers(d);
+    let mut floor = of_reference(&d.residual);
+    for (e, out) in floor.iter_mut().zip(&d.excluded) {
+        if *out {
+            *e = f64::NAN;
+        }
+    }
+    let held = views::LimitHolds {
+        channel: d.held_by.clone(),
+        error_db: d.held_error_db.iter().map(|e| f64::from(*e)).collect(),
+    };
+    let held_at = |f: f64| {
+        let k = ((f - d.grid.f0_hz) / d.grid.df_hz).round();
+        k >= 0.0 && matches!(d.held_by.get(k as usize), Some(Some(_)))
+    };
+    let parts = v
+        .parts
+        .iter()
+        .zip(rows(v))
+        .filter_map(|(f, row)| {
+            let row = row.filter(|r| r.on && r.settled)?;
+            let (hz, e) = (row.freq_hz?, row.error_db?);
+            (f.kind == "tone" || !held_at(hz)).then(|| (f.name.clone(), hz, e))
+        })
+        .collect();
+    let describe = |index: u32| {
+        v.channels
+            .iter()
+            .find(|c| c.index == index)
+            .map_or_else(String::new, |c| c.description.clone())
+    };
+    views::control_error(
+        arrays,
+        views::ControlError {
+            x: psd_axes().0,
+            link: "frequency",
+            points: &points,
+            binned: true,
+            controls: if floor.is_empty() {
+                Vec::new()
+            } else {
+                vec![("Floor".into(), floor)]
+            },
+            parts,
+            held: held.by_channel(describe),
+            bounds: vec![(
+                String::new(),
+                views::ErrorBounds {
+                    alarm_hi: of_reference(&d.alarm_hi),
+                    alarm_lo: of_reference(&d.alarm_lo),
+                    abort_hi: of_reference(&d.abort_hi),
+                    abort_lo: of_reference(&d.abort_lo),
+                },
+            )],
+        },
     )
 }
 
@@ -1127,6 +1204,7 @@ pub fn configured_view(
     feasibility: Option<(&'static str, String)>,
 ) -> MixedView {
     MixedView {
+        history: None,
         run_id: run_id.to_owned(),
         title: w.title.clone(),
         state: State::Configured,
@@ -1152,6 +1230,7 @@ pub fn configured_view(
         status: None,
         reference_rms_g,
         identification: None,
+        limit_review: Vec::new(),
         law,
         feasibility,
         checks: None,

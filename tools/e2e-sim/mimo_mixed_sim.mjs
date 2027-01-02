@@ -42,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, waitFor } from './harness.mjs';
+import { freePort, openPane, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -283,6 +283,8 @@ try {
 	await tid(a, 'schedule-manual').click();
 	const lv = a.locator('[data-testid="level-table"] tbody tr');
 	await until(a, 'the level table', async () => (await lv.count()) > 0);
+	const rungs = a.locator('[id^="lv-"][id$="-db"]');
+	while ((await rungs.count()) > 3) await a.locator('[data-testid="level-table"] button[aria-label="Remove level 1"]').click();
 	await fill(a, '#lv-0-db', -6);
 	await fill(a, '#lv-0-dw', 5);
 	await fill(a, '#lv-1-db', -3);
@@ -306,6 +308,7 @@ try {
 	// Prediction & Budget: before identification it says the prediction comes after.
 	await section(a, 'forecast');
 	await until(a, 'the setup checked clean by the control service', async (p) => (await attr(p, 'mmix-ready', 'data-ready')) === 'true', 60_000);
+	await openPane(a, 'summary');
 	check('the summary lists nothing missing', true, await text(a, 'mmix-ready'));
 	await shot(a, 'forecast');
 

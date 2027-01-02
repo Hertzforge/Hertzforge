@@ -61,6 +61,7 @@ impl Identified<'_> {
 pub fn transitions(
     profile: &SineProfile,
     test: &crate::sine::config::WireTest,
+    total_sweeps: Option<u64>,
     tick_s: f64,
 ) -> Vec<(f64, f64)> {
     use crate::sine::config::WireTest;
@@ -97,7 +98,7 @@ pub fn transitions(
             rate,
             start_hz,
             direction,
-            sweeps,
+            path,
             ..
         } => {
             let up = matches!(direction, hertzforge_sine::SweepDirection::Up);
@@ -113,8 +114,10 @@ pub fn transitions(
                 }
             };
             pass(from, up);
-            if *sweeps != Some(1) {
-                pass(if up { band.1 } else { band.0 }, !up);
+            if total_sweeps != Some(1) {
+                if path.only().is_none() {
+                    pass(if up { band.1 } else { band.0 }, !up);
+                }
                 pass(if up { band.0 } else { band.1 }, up);
             }
             out
@@ -394,7 +397,7 @@ pub fn for_run(
         gain: &frf.h_mag,
         trusted: &frf.trusted,
     };
-    let moves = transitions(&cfg.profile, &cfg.test, tick_s);
+    let moves = transitions(&cfg.profile, &cfg.test, cfg.total_sweeps(), tick_s);
     let mut headroom = drive_headroom(&cfg.profile, cfg.test.band(), &id, cfg.drive_vpk_ceiling);
     // The prediction says nothing of a band's start the burst did not drive, so the check
     // says so, in the words the setup's own warning has.
@@ -471,6 +474,7 @@ mod tests {
     use super::*;
     use crate::sine::config::WireTest;
     use hertzforge_sine::scheduler::StepSpacing;
+    use hertzforge_sine::SweepPath;
     use hertzforge_sine::{DwellFor, ProfileRow};
 
     /// MIL-STD-810H Table 528.1-I as a bench test ran it: displacement 0.06 in pk-pk to
@@ -521,7 +525,7 @@ mod tests {
     #[test]
     fn the_table_break_the_step_test_crosses_is_named() {
         let p = table_528();
-        let moves = transitions(&p, &steps(), 0.02);
+        let moves = transitions(&p, &steps(), None, 0.02);
         assert!(moves.contains(&(25.0, 26.0)), "{moves:?}");
         // The bench's gain: about 22 g/V at 21 Hz rising as f^2.
         let (f, g, t) = identified(|x| 22.0 * (x / 21.0).powi(2));
@@ -564,7 +568,7 @@ mod tests {
     #[test]
     fn the_breaks_alone_on_a_smooth_plant_are_information() {
         let p = table_528();
-        let moves: Vec<(f64, f64)> = transitions(&p, &steps(), 0.02)
+        let moves: Vec<(f64, f64)> = transitions(&p, &steps(), None, 0.02)
             .into_iter()
             .filter(|&(a, _)| a >= 12.0)
             .collect();
@@ -590,7 +594,7 @@ mod tests {
     #[test]
     fn a_break_beside_a_resonance_is_a_warning() {
         let p = table_528();
-        let moves = transitions(&p, &steps(), 0.02);
+        let moves = transitions(&p, &steps(), None, 0.02);
         let (f, g, t) = identified(|x| {
             let r = x / 26.0;
             10.0 / ((1.0 - r * r).powi(2) + (r / 20.0).powi(2)).sqrt()
@@ -613,7 +617,7 @@ mod tests {
     #[test]
     fn a_break_the_identification_does_not_cover_is_a_warning() {
         let p = table_528();
-        let moves: Vec<(f64, f64)> = transitions(&p, &steps(), 0.02)
+        let moves: Vec<(f64, f64)> = transitions(&p, &steps(), None, 0.02)
             .into_iter()
             .filter(|&(a, _)| a >= 12.0)
             .collect();
@@ -638,7 +642,7 @@ mod tests {
         let mut p = SineProfile::new("flat");
         p.push(ProfileRow::accel(4.0, 1.0));
         p.push(ProfileRow::accel(33.0, 1.0));
-        let moves = transitions(&p, &steps(), 0.02);
+        let moves = transitions(&p, &steps(), None, 0.02);
         let (f, g, t) = identified(|_| 10.0);
         let id = Identified {
             freqs: &f,
@@ -658,10 +662,11 @@ mod tests {
             rate: hertzforge_sine::SweepRate::LogOctPerMin(1.0),
             start_hz: None,
             direction: hertzforge_sine::SweepDirection::Up,
+            path: SweepPath::UpDown,
             sweeps: Some(1),
             duration_s: None,
         };
-        let moves = transitions(&p, &sweep, 0.02);
+        let moves = transitions(&p, &sweep, Some(1), 0.02);
         let (f, g, t) = identified(|x| 22.0 * (x / 21.0).powi(2));
         let id = Identified {
             freqs: &f,
@@ -691,19 +696,23 @@ mod tests {
     #[test]
     fn a_sweep_back_crosses_the_breaks_the_other_way() {
         let p = table_528();
-        let sweep = |sweeps| WireTest::Sweep {
+        let sweep = |path| WireTest::Sweep {
             band: (4.0, 33.0),
             rate: hertzforge_sine::SweepRate::LogOctPerMin(1.0),
             start_hz: None,
             direction: hertzforge_sine::SweepDirection::Up,
-            sweeps,
+            path,
+            sweeps: None,
             duration_s: None,
         };
-        let once = transitions(&p, &sweep(Some(1)), 0.02);
-        let twice = transitions(&p, &sweep(Some(2)), 0.02);
+        let once = transitions(&p, &sweep(SweepPath::UpDown), Some(1), 0.02);
+        let twice = transitions(&p, &sweep(SweepPath::UpDown), Some(2), 0.02);
         assert!(once.iter().all(|&(a, b)| b > a), "{once:?}");
         assert!(twice.len() > once.len(), "{twice:?}");
         assert!(twice.iter().any(|&(a, b)| b < a), "{twice:?}");
+        // Every sweep up: there is no way back to cross them on.
+        let up = transitions(&p, &sweep(SweepPath::EveryUp), Some(2), 0.02);
+        assert_eq!(up, once);
     }
 
     /// A slow linear sweep over a wide band makes about ten million ticks a pass:
@@ -723,11 +732,12 @@ mod tests {
             rate: hertzforge_sine::SweepRate::LinearHzPerSec(0.1),
             start_hz: None,
             direction: hertzforge_sine::SweepDirection::Up,
+            path: SweepPath::UpDown,
             sweeps: Some(2),
             duration_s: None,
         };
         let t0 = std::time::Instant::now();
-        let moves = transitions(&p, &sweep, 0.002);
+        let moves = transitions(&p, &sweep, Some(2), 0.002);
         let took = t0.elapsed();
         assert_eq!(moves.len(), 2, "{moves:?}");
         let (a, b) = moves[0];

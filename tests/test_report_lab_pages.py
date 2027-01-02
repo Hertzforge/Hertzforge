@@ -3,6 +3,7 @@ of test requirements beside any."""
 
 from __future__ import annotations
 
+import html
 import re
 
 import numpy as np
@@ -207,6 +208,18 @@ def test_what_is_entered_prints_with_who_set_it_and_is_no_longer_counted():
     assert re.search(r'1400 Hz\*\* Entered', text)
 
 
+def test_the_projects_article_stands_where_nobody_entered_one():
+    project = project_of()
+    name = made_of(project, mounting='Bolted')
+    before = the(pages(project, name), 'Test Requirements')
+    project.set_details(article='Bracket', part_number='123-4')
+    page = the(pages(project, name), 'Test Requirements')
+    assert "Article Bracket, part number 123-4 The project's details" in html.unescape(page)
+    assert before.count(NOT_SPECIFIED) == page.count(NOT_SPECIFIED) + 1
+    project.report_test_requirements(name, NAME, article='Housing')
+    assert 'Article Housing Entered' in the(pages(project, name), 'Test Requirements')
+
+
 def test_the_shaker_is_asked_for_three_sigma_of_the_specification():
     project = project_of()
     mass = 20.0
@@ -312,6 +325,17 @@ def test_an_issued_specification_has_the_page_right_after_its_own_sheet():
     assert 'Not Issued' not in said[at] and 'Cube Entered' in said[at]
     # the sheet, the table of its points, and then the page
     assert at == sheet + 2 and 'Frequency (Hz) Level' in said[at - 1]
+
+
+def test_the_page_comes_after_the_lists_an_issued_sheet_is_signed_under():
+    project = derived()
+    project['Record'].add_sheet_line('The bay was empty.', 'A. Person')
+    accept_no_check(project)
+    project.issue_derivation('Record', 'A. Person', specification=NAME)
+    name = made_of(project, fixture='Cube')
+    blocks = project[name].blocks
+    at = find(project[name], NAME)
+    assert blocks[at - 1]['sign'] and 'The bay was empty.' in blocks[at - 1]['text']
 
 
 def test_the_form_enters_a_line_and_leaves_what_was_there():

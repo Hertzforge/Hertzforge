@@ -13,6 +13,8 @@
 	import { withoutGaps } from './gaps';
 	import { columnParts } from './paper';
 	import { oneX } from '$lib/viz/axes';
+	import { markerSvgPath } from '$lib/viz/paneDraw';
+	import { MARKER_WORDS } from '$lib/viz/roles';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import ZoneKey from './ZoneKey.svelte';
 
@@ -139,8 +141,8 @@
 						</div>
 						<p class="key" data-testid="report-panel-lines">
 							<span>{axesSaid(block.views ?? [])}</span>
-							{#each block.panels as [words, dash] (words)}
-								<span class="keyed"><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="1.6" stroke-dasharray={dash === 'dashed' ? '7 4' : dash === 'dotted' ? '2 3' : dash === 'dash-dot' ? '9 3 2 3' : 'none'} /></svg>{words}{dash ? `, ${dash}` : ', solid'}</span>
+							{#each block.panels as [words, dash, marker] (words)}
+								<span class="keyed"><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="1.6" stroke-dasharray={dash === 'dashed' ? '7 4' : dash === 'dotted' ? '2 3' : dash === 'dash-dot' ? '9 3 2 3' : 'none'} />{#if marker}<path d={markerSvgPath(marker, 14, 4, 3)} fill="none" stroke="currentColor" stroke-width="1.2" />{/if}</svg>{words}{dash ? `, ${dash}` : ', solid'}{marker ? `, ${MARKER_WORDS[marker]}` : ''}</span>
 							{/each}
 							{#if block.views?.some((v) => v.view === 'spectrum' && v.series.some((s) => oneX(s.x) !== null))}
 								<span class="keyed"><svg width="12" height="10" aria-hidden="true"><circle cx="6" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>circle: a level at one frequency</span>

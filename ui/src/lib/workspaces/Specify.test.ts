@@ -383,11 +383,6 @@ describe('the Specify workspace on the page', () => {
 		expect(text(part(drawn((app) => (app.specify.opId = null)), 'operation-picker'))).toContain('Reading what is offered');
 	});
 
-	it('says what the service said of the files brought in', async () => {
-		const html = (await page(null, false, null, (app) => (app.project.importNotes = ['Flight: origin not stated'])))();
-		expect(text(part(html, 'import-notes').split('</div>')[0])).toContain('Flight: origin not stated');
-	});
-
 	it('opens a stage on the operation needed next, listed before the others', async () => {
 		const html = (await page())();
 		expect(text(part(html, 'form-title').split('</h3>')[0])).toMatch(/Screen Data$/);
@@ -751,6 +746,37 @@ describe('what is done to the steps, on the page', () => {
 		expect((await accepted('J. Doe'))()).not.toContain('withdraw-whose');
 	});
 
+	it('lists what the sheet assumes where it is signed: how many records, who added a line, and what can be taken back', async () => {
+		const LINES = 'project.sheet_assumptions';
+		const drawn = await page(null, false, null, (app) => {
+			able(app);
+			app.catalog = { operations: [...app.catalog!.operations, ...[LINES, 'project.add_assumption', 'project.take_back_assumption'].map((id) => ({ id, title: id, params: [] }))] } as never;
+			app.specify['read'] = { ...app.specify['read'], stages: app.specify['read'].stages.map((each) => ({ ...each, operations: [...each.operations, 'project.issue_derivation'] })) };
+			app.analysis.request = vi.fn(async () => ({ views: [table(['What It Says', 'Kind', 'Said by', 'At', 'Records', 'Number'], ['One structure stands for all.', 'Assumption', 'Hertzforge', '', '4', ''], ['The bay was empty.', 'Known difference', 'Agent helper', '2026-12-30 10:00', '', '1'])] })) as never;
+		});
+		expect(drawn()).not.toContain('sheet-lines');
+		await drawn.app.specify.readLines();
+		const panel = part(drawn(), 'sheet-lines');
+		expect(text('<' + panel.split('</section>')[0])).toMatch(/Assumptions and Known Differences 1 assumption, 1 known difference .*1 line the findings say Assumption One structure stands for all\. Of 4 records\. Added by Hand Known difference The bay was empty\. Added by an agent, helper, 2026-12-30 10:00\. Take Back Add a Line/);
+		expect(panel.match(/data-testid="line-take-back"/g)).toHaveLength(1);
+		// neither a blank line nor one of nobody is sent
+		const s = drawn.app.specify;
+		s.openLine('add');
+		s.by = '';
+		expect(await s.settleLine()).toBe(false);
+		expect(part(drawn(), 'line-form')).toContain('Write the line, one sentence.');
+		s.lineSays = 'The fixture is stiff.';
+		expect(await s.settleLine()).toBe(false);
+		expect(part(drawn(), 'line-form')).toContain('Give the name of the person who adds it.');
+		s.by = 'J. Doe';
+		s.lineKnown = true;
+		expect(await s.settleLine()).toBe(true);
+		expect(vi.mocked(drawn.app.analysis.request).mock.calls.find(([, sent]) => (sent as { op: string }).op === 'project.add_assumption')![1]).toMatchObject({ params: { derivation: 'Record', text: 'The fixture is stiff.', kind: 'known_difference', by: 'J. Doe' } });
+		s.openLine('1');
+		expect(await s.settleLine()).toBe(true);
+		expect(vi.mocked(drawn.app.analysis.request).mock.calls.find(([, sent]) => (sent as { op: string }).op === 'project.take_back_assumption')![1]).toMatchObject({ params: { line: '1', by: 'J. Doe' } });
+	});
+
 	it('asks before a step is taken out, and says what goes with it', async () => {
 		const html = (await page(null, false, null, (app) => { able(app); app.specify.removing = '1'; }))();
 		expect(text('<' + part(html, 'remove-ask').split('</div>')[0])).toContain('Remove step 1? Flight Screened leaves the project, and what rests on it is stale.');
@@ -767,6 +793,16 @@ describe('what is said of a form and its result, on the page', () => {
 		const called = (title?: string) => page(null, false, null, (app) => { app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.map((o) => (o.kind === 'environment' ? { ...o, title } : o)) }; });
 		expect(text('<' + part((await called('Ten years on the wing'))(), 'environment-title').split('</p>')[0])).toContain('Ten years on the wing');
 		expect((await called())()).not.toContain('environment-title');
+	});
+
+	it("says what a component's environment rests on, and the route each mapped source came by", async () => {
+		const mapped = (more: object, source: object) => page(null, false, null, (app) => { app.project.summary = { ...app.project.summary!, objects: app.project.summary!.objects.map((o) => (o.kind === 'environment' ? { ...o, ...more, events: o.events!.map((e) => ({ ...e, sources: e.sources.map((each) => ({ ...each, ...source })) })) } : o)) }; });
+		const html = (await mapped({ rests_on: { environment: 'System Life', component: 'Bench', map: 'Box to Bench' } }, { reached: 'reached by a rigid-body map 20 to 60 Hz' }))();
+		expect(text('<' + part(html, 'environment-rests').split('</p>')[0])).toContain('Rests on the environment System Life, the component Bench and the map Box to Bench');
+		expect(text('<' + part(html, 'source-reached').split('</span>')[0])).toContain('Reached by a rigid-body map 20 to 60 Hz');
+		const plain = (await mapped({}, {}))();
+		expect(plain).not.toContain('environment-rests');
+		expect(plain).not.toContain('source-reached');
 	});
 
 	it('says a value the app picked is a default, in words', async () => {
@@ -980,11 +1016,6 @@ describe('what waits for a press on the page', () => {
 		const drawn = html();
 		expect(drawn.split('data-testid="specify-apply"')[1].split('>')[0]).toContain('aria-disabled="true"');
 		expect(text(drawn)).toContain('Reading the stages: the sources this form opens with may change.');
-	});
-	it('shows the question an import asks, which the tree of another workspace would show', async () => {
-		const { app, html } = await opened();
-		app.project.question = { file: 'flight1.unv', ask: { param: 'replaces', title: 'A newer version of a file in this project', question: 'Flight came from it.', label: '', value: 1, answer: 'Import', choices: [{ value: 1, label: 'Replace Flight' }, { value: 2, label: 'Bring It In Beside' }] } };
-		expect(text(html())).toContain('Bring It In Beside');
 	});
 	it('gives each finding of a limit, a sweep, a check and a drift its severity in words, its words and what clears it', async () => {
 		// as the service titles them (core/specify_findings.py)

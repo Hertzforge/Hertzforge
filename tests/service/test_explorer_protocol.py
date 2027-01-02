@@ -216,7 +216,7 @@ def test_a_subscription_takes_channels_and_points_where_they_apply(validate):
         _refused(validate, {'plots': [bad]}, 'explorerSubscribeParams')
     _refused(validate, {'rate_hz': 20, 'plots': []}, 'explorerSubscribeParams')
     result = _text('response_explorer_subscribe')['result']
-    assert result['quantities'] == ['survey', 'spectrum', 'time', 'readings']
+    assert result['quantities'] == ['survey', 'spectrum', 'spectrogram', 'time', 'readings']
     by_id = {p['id']: p for p in result['plots']}
     assert by_id['srv']['points'] is None and by_id['spec']['channels'] == 'all'
     assert by_id['t']['points'] == 1024 and set(by_id['run']) == {'id', 'quantity'}

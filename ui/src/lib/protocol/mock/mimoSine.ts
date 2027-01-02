@@ -40,6 +40,7 @@ import type {
 	MimoSineTrip
 } from '../mimoSine';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { controlErrorView, errorOf, limitRow } from './controlError';
 
 export interface MimoSineMockHost {
 	speed: number;
@@ -611,21 +612,21 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 		return { view: 'spectrum', title: `Phase ${r.controls[i]}`, x: xAxis(dwell), y: { label: 'Phase', unit: 'deg', scale: 'linear' }, link: dwell ? 'time' : 'frequency', series: [series(pts, 'Measured', 'measured', (p) => p.ph[i], dwell), series(pts, 'Reference', 'reference', (p) => p.refPh[i], dwell)] };
 	}
 
-	function errorView(r: Run, pts: Point[], dwell: boolean): SpectrumView {
-		const s = r.controls.map((ch, i) => series(pts, `Control ${ch}`, 'measured', (p) => p.err[i], dwell));
-		if (pts.some((p) => p.depth.some((d) => d > 0))) r.controls.forEach((ch, i) => s.push(series(pts, `Notch depth ${ch}`, 'limit', (p) => p.depth[i], dwell)));
+	/** Each control's error, and where a limit is active the channel nearest its bound in their place. */
+	function errorView(r: Run, shown: number[], pts: Point[], dwell: boolean): SpectrumView {
 		// The band lines, once when every control shares them, as the service draws them.
-		const bands = r.config.channels.controls.map((c) => [...(c.profile.alarm_db ?? [1.5, 1.5]), ...(c.profile.abort_db ?? [3, 3])]);
+		const bands = shown.map((i) => r.config.channels.controls[i].profile).map((p) => [...(p.alarm_db ?? [1.5, 1.5]), ...(p.abort_db ?? [3, 3])]);
 		const shared = bands.every((b) => b.every((v, k) => v === bands[0][k]));
-		const lines = (b: number[], suffix: string) => [
-			series(pts, `Alarm high${suffix}`, 'tolerance', () => b[1], dwell),
-			series(pts, `Alarm low${suffix}`, 'tolerance', () => -b[0], dwell),
-			series(pts, `Abort high${suffix}`, 'abort', () => b[3], dwell),
-			series(pts, `Abort low${suffix}`, 'abort', () => -b[2], dwell)
-		];
-		if (shared && bands.length) s.push(...lines(bands[0], ''));
-		else r.controls.forEach((ch, i) => s.push(...lines(bands[i], ` ${ch}`)));
-		return { view: 'spectrum', title: 'Error', x: xAxis(dwell), y: { label: 'Error', unit: 'dB', scale: 'linear' }, link: dwell ? 'time' : 'frequency', series: s };
+		const overOf = (p: Point) => p.lim.map((a, j) => errorOf(a, p.bound[j], 20));
+		const holds = pts.map((p) => (p.depth.some((d) => d > 0) && p.lim.length ? overOf(p).indexOf(Math.max(...overOf(p))) : -1));
+		return controlErrorView({
+			x: xAxis(dwell),
+			link: dwell ? 'time' : 'frequency',
+			points: pts.map((p) => (dwell ? p.t : p.f)),
+			controls: shown.map((i) => ({ name: `Control ${r.controls[i]}`, db: pts.map((p) => p.err[i]) })),
+			held: r.limits.map((channel, j) => ({ channel, description: host.rows().find((row) => row.index === channel)?.description, db: pts.map((p, k) => (holds[k] === j ? overOf(p)[j] : NaN)) })),
+			bounds: (shared ? bands.slice(0, 1) : bands).map((b, k) => ({ suffix: shared ? '' : ` ${r.controls[shown[k]]}`, at: () => [-b[0], b[1], -b[2], b[3]] as const }))
+		});
 	}
 
 	function limitView(r: Run, j: number, pts: Point[], dwell: boolean): SpectrumView {
@@ -729,8 +730,8 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 				return pick(r.controls).map((i) => controlView(r, i, pts, dwell));
 			case 'phase':
 				return (r.config.phase_specified ?? true) ? pick(r.controls).map((i) => phaseView(r, i, pts, dwell)) : [];
-			case 'error':
-				return [errorView(r, pts, dwell)];
+			case 'control_error':
+				return [errorView(r, pick(r.controls), pts, dwell)];
 			case 'limit':
 				return pick(r.limits).map((j) => limitView(r, j, pts, dwell));
 			case 'drive':
@@ -770,6 +771,13 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 		const [lo, hi] = r.derived.band_hz;
 		const u = r.direction === 'up' ? r.progress : 1 - r.progress;
 		return t.rate.law === 'log' ? lo * (hi / lo) ** u : lo + (hi - lo) * u;
+	}
+
+	/** How far under its bound every limit channel would read over the band: past it near 1.4 times the resonance. */
+	function limitMargins(r: Run): [number, number][] {
+		const [lo, hi] = r.derived.band_hz;
+		const fl = resonanceOf(r) * 1.4;
+		return Array.from({ length: 200 }, (_, k) => lo * (hi / lo) ** (k / 199)).map((f) => [f, 8 - 11 * Math.exp(-((Math.log(f / fl) / 0.08) ** 2))]);
 	}
 
 	/** The run's numbers at this tick, made up: a small error through the resonance, a limit nearing its bound. */
@@ -875,7 +883,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 		const out: View[] = [];
 		r.controls.forEach((_, i) => out.push(controlView(r, i, pts, false)));
 		if (r.config.phase_specified ?? true) r.controls.forEach((_, i) => out.push(phaseView(r, i, pts, false)));
-		out.push(errorView(r, pts, false));
+		out.push(errorView(r, r.controls.map((_, i) => i), pts, false));
 		r.limits.forEach((_, j) => out.push(limitView(r, j, pts, false)));
 		out.push(drivesView(r, pts, false), drivesView(r, pts, false, true), readingsView(r, pts, false));
 		return out;
@@ -988,6 +996,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 		const tc = rate === null ? null : round(2.6 / rate, 2);
 		r.review = {
 			resonances: t.kind === 'sweep' && tc !== null ? [{ freq_hz: round(fr, 1), bandwidth_hz: round(fr * 0.02, 2), time_constants: tc, flagged: tc < 2 }, { freq_hz: round(fr * 1.9, 1), bandwidth_hz: round(fr * 0.06, 2), time_constants: round(tc * 4, 2), flagged: tc * 4 < 2 }] : [],
+			limits: r.limits.map((ch) => limitRow(ch, nameOf(ch, 'Limit'), limitMargins(r))),
 			acknowledged: null
 		};
 		addLog('state', 'Identification done; the coherence check passed.');
@@ -1234,7 +1243,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 	}
 
 	const DEFAULT_PLOTS: MimoSineSubscribePlot[] = [];
-	const QUANTITIES: MimoSineQuantity[] = ['control', 'phase', 'error', 'limit', 'drive', 'drive_phase', 'readings', 'time', 'identification', 'law'];
+	const QUANTITIES: MimoSineQuantity[] = ['control', 'control_error', 'phase', 'limit', 'drive', 'drive_phase', 'readings', 'time', 'identification', 'law'];
 
 	const methods: Record<string, MockMethod> = {
 		'mimo_sine.configure': (params, conn) => {

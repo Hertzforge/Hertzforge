@@ -234,6 +234,7 @@ fn cfg(mode: SineMode) -> SineTestConfig {
         metadata: Vec::new(),
         law_guards: Some(LawGuards::default()),
         control_tick_s: None,
+        schedule: Default::default(),
     }
 }
 
@@ -457,6 +458,52 @@ fn a_law_ignoring_the_resonance_search_does_not_move_the_drive() {
         probe.iter().all(|t| t.drive.to_bits() == first.to_bits()),
         "the drive moved during the search: {:?}",
         probe.iter().map(|t| t.drive).take(8).collect::<Vec<_>>()
+    );
+}
+
+/// The search is driven at its own level, whatever the schedule starts at, and the
+/// dwell after it at the schedule's.
+#[test]
+fn a_resonance_search_runs_at_its_own_level_and_the_dwell_at_the_schedules() {
+    let search = |level_db: f64| {
+        let mut c = cfg(SineMode::Rstd(RstdConfig {
+            band: (150.0, 400.0),
+            level_db,
+            rate: SweepRate::LogOctPerMin(60.0),
+            tracking_bw_hz: 25.0,
+            settle_k: 5.0,
+            dwell_mode: RstdDwellMode::PhaseTracked,
+            dwell_for: DwellFor::Seconds(0.2),
+        }));
+        c.profile = flat(150.0, 400.0, 0.2, 6.0, 20.0);
+        c.control_tick_frames = 32;
+        run_with(Mode::Flaky, c, table(false), 400)
+    };
+    let (low, high) = (search(-20.0), search(-12.0));
+    for (o, db) in [(&low, -20.0), (&high, -12.0)] {
+        assert_eq!(o.ticks[0].level_db, db);
+        assert_eq!(o.svc.report_data().level_history[0].level_db, db);
+        let last = o.ticks.last().expect("ticks");
+        assert_eq!(last.level_db, 0.0, "the dwell is at the schedule's level");
+        let up = o
+            .ticks
+            .iter()
+            .position(|t| t.level_db == 0.0)
+            .expect("the dwell began");
+        assert!(
+            o.ticks[..up]
+                .iter()
+                .all(|t| t.level_db == db && t.drive == o.ticks[0].drive),
+            "the search held its own level and drive"
+        );
+        // The settle window opens for the change of level, as for any other.
+        assert!(o.ticks[up + 1].settling);
+        assert!(o.svc.trip().is_none(), "{:?}", o.svc.trip());
+    }
+    let by = 20.0 * (high.ticks[0].drive / low.ticks[0].drive).log10();
+    assert!(
+        (by - 8.0).abs() < 1e-6,
+        "8 dB between the two drives: {by:.3} dB"
     );
 }
 

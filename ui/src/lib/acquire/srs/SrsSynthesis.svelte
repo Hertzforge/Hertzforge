@@ -12,6 +12,7 @@
 	import { formatNumber } from '$lib/viz/format';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
+	import SampleRateField from '$lib/acquire/SampleRateField.svelte';
 	import { ENGINES, newDampedSine, newWavelet } from './srsSetup';
 	import type { SrsStore } from './srsStore.svelte';
 
@@ -144,7 +145,7 @@
 		<section class="aq-panel" aria-labelledby="ry-acq">
 			<div class="aq-head"><h2 id="ry-acq">Recording Each Pulse</h2></div>
 			<div class="aq-fields">
-				<NumberField id="ry-fs" label="Sample rate" unit="Hz" step={1024} min={0} bind:value={a.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="srs-fs" help="Asked of the station; the run reports the rate it ran at." />
+				<SampleRateField id="ry-fs" label="Sample rate" unit="Hz" step={1024} min={0} bind:value={a.fs_hz} errors={errs('acquisition.fs_hz')} disabled={locked} testid="srs-fs" help="Asked of the station; the run reports the rate it ran at." />
 				<NumberField id="ry-ring" label="Ring-out" unit="s" step={0.01} min={0} bind:value={a.ring_out_s} errors={errs('acquisition.ring_out_s')} disabled={locked} testid="srs-ring-out" help="Measured after each pulse's drive ends. Usual: 0.05 s." />
 			</div>
 			<label class="aq-switch spaced" for="ry-pvss">
@@ -268,7 +269,7 @@
 		min-width: 0;
 	}
 
-	@media (max-width: 1240px) {
+	@container workspace (max-width: 1156px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

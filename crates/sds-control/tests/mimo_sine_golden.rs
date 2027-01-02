@@ -227,6 +227,7 @@ fn live() -> Live {
         sweep_hz_per_s: 1.5,
         sweep_oct_per_min: 2.0,
         commanded_db: -6.0,
+        notched: false,
     }
 }
 
@@ -253,6 +254,7 @@ fn figures() -> Figures {
             .map(|k| vec![[0.25 + 0.125 * k as f64, 33.0], [0.5, 30.0], [f64::NAN; 2]])
             .collect(),
         readings: vec![[1.0625, 0.3125], [1.125, 0.375], [f64::NAN; 2]],
+        notched: vec![false; 3],
     }
 }
 

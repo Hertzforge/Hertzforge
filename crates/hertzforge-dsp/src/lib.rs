@@ -19,6 +19,7 @@ pub mod db;
 pub mod decimate;
 pub mod filter;
 pub mod frf_ext;
+pub mod level_search;
 pub mod regrid;
 pub mod resample;
 pub mod resonance;
@@ -1629,6 +1630,167 @@ pub mod frf {
             start += hop;
         }
         nseg
+    }
+
+    /// One record's H1 estimate with its spectra averaged over frequency ([`h1_over_width`]),
+    /// on the lines of an `nfft`-point transform.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct H1OverWidth {
+        /// The lines' spacing, Hz.
+        pub df_hz: f64,
+        /// `Gxy / Gxx`; `(0, 0)` on a line with no drive or no response.
+        pub h: Vec<(f64, f64)>,
+        /// `|Gxy|^2 / (Gxx Gyy)` as the averages give it.
+        pub raw_coherence: Vec<f64>,
+        /// The averages behind each line.
+        pub averages: Vec<f64>,
+        /// The response's energy per Hz (one-sided, units squared times seconds per Hz): its
+        /// sum over the lines times `df_hz` is the energy of the record.
+        pub response_esd: Vec<f64>,
+    }
+
+    impl H1OverWidth {
+        /// Line `k`'s coherence less what unrelated records read by chance over its averages,
+        /// `1/n`; under 0 where it read less than that.
+        pub fn coherence_less_chance(&self, k: usize) -> f64 {
+            let chance = 1.0 / self.averages[k].max(1.0);
+            if chance < 1.0 {
+                (self.raw_coherence[k] - chance) / (1.0 - chance)
+            } else {
+                0.0
+            }
+        }
+
+        /// The coherence per line, 0 to 1, with the share read by chance taken off. A line that
+        /// reads no more than unrelated records do one time in a hundred reads 0: over four
+        /// averages that is as much as 0.78, so a floor alone would let noise through there.
+        pub fn coherence(&self) -> Vec<f64> {
+            (0..self.h.len())
+                .map(|k| {
+                    let n = self.averages[k];
+                    let by_chance = 1.0 - 0.01f64.powf(1.0 / (n - 1.0).max(1e-9));
+                    if n > 1.0 && self.raw_coherence[k] > by_chance {
+                        self.coherence_less_chance(k).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
+        }
+    }
+
+    /// The H1 estimate of ONE record that starts and ends at rest, its spectra averaged over
+    /// frequency instead of over blocks.
+    ///
+    /// The whole record is transformed at once, without a window: a drive that starts from
+    /// zero and returns to it, and a response recorded until it has died away, leak nothing.
+    /// At a grid line `f` the auto and cross spectra are then averaged over `width_hz(f)`
+    /// centred on it, which is width times record length averages. The width may differ from
+    /// line to line: a resonance of a given Q is as wide as its frequency over Q, so fine
+    /// lines are bought only where they are needed, where blocks of one length are as long as
+    /// the lowest line needs everywhere.
+    ///
+    /// `width_hz` must not make the window's edges move down as `f` rises (a width that is
+    /// constant, or grows with `f` more slowly than `2 f`, does not).
+    ///
+    /// At the peak of a resonance the average reads `|H|` low by `atan(x)/x`,
+    /// `x = Q * width / f`: 0.7 dB at half the resonance's bandwidth. The phase convention is
+    /// that of [`h_estimate_h1_with_coherence`]. Both means are removed.
+    pub fn h1_over_width(
+        drive: &[f64],
+        response: &[f64],
+        fs_hz: f64,
+        nfft: usize,
+        width_hz: impl Fn(f64) -> f64,
+    ) -> H1OverWidth {
+        assert!(
+            nfft >= 2 && nfft.is_power_of_two(),
+            "h1_over_width: nfft must be a power of two >= 2 (got {nfft})"
+        );
+        let nout = nfft / 2 + 1;
+        let mut out = H1OverWidth {
+            df_hz: fs_hz / nfft as f64,
+            h: vec![(0.0, 0.0); nout],
+            raw_coherence: vec![0.0; nout],
+            averages: vec![0.0; nout],
+            response_esd: vec![0.0; nout],
+        };
+        let n = drive.len().min(response.len());
+        if n < 2 {
+            return out;
+        }
+        let mean = |x: &[f64]| x.iter().sum::<f64>() / n as f64;
+        let rms = |x: &[f64], m: f64| {
+            (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / n as f64).sqrt()
+        };
+        let (dm, rm) = (mean(&drive[..n]), mean(&response[..n]));
+        let (d_rms, r_rms) = (rms(&drive[..n], dm), rms(&response[..n], rm));
+        if !(d_rms > 0.0 && r_rms > 0.0 && d_rms.is_finite() && r_rms.is_finite()) {
+            return out;
+        }
+        // Both real records in one complex transform, each to its own rms, so neither is
+        // lost in the other's rounding.
+        let m = fft::next_pow2(n).max(nfft);
+        let mut z = vec![(0.0f64, 0.0f64); m];
+        for (z, (d, r)) in z.iter_mut().zip(drive.iter().zip(response)).take(n) {
+            *z = ((d - dm) / d_rms, (r - rm) / r_rms);
+        }
+        fft::fft_in_place(&mut z);
+        let half = m / 2;
+        // `[|X|^2, |Y|^2, X conj(Y)]` of the drive X and the response Y at line `k`.
+        let line = |k: usize| -> [f64; 4] {
+            let (a, b) = (z[k], z[(m - k) % m]);
+            let (xr, xi) = ((a.0 + b.0) / 2.0, (a.1 - b.1) / 2.0);
+            let (yr, yi) = ((a.1 + b.1) / 2.0, (b.0 - a.0) / 2.0);
+            [
+                xr * xr + xi * xi,
+                yr * yr + yi * yi,
+                xr * yr + xi * yi,
+                xi * yr - xr * yi,
+            ]
+        };
+        let fine_hz = fs_hz / m as f64;
+        let record_s = n as f64 / fs_hz;
+        // The lines [from, to) in the sums. Both edges only move up through them.
+        let (mut from, mut to) = (1usize, 1usize);
+        let mut sums = [0.0f64; 4];
+        for k in 1..nout {
+            let f = k as f64 * out.df_hz;
+            let w = width_hz(f).max(fine_hz);
+            let lo = (((f - w / 2.0) / fine_hz).ceil().max(1.0) as usize).max(from);
+            let hi = ((((f + w / 2.0) / fine_hz).floor() as usize) + 1)
+                .max(lo + 1)
+                .min(half + 1)
+                .max(to);
+            if lo >= to || k % 256 == 0 {
+                // Fresh where the window shares no line with the one before, and now and then
+                // besides: what a strong resonance left in the rounding does not travel on.
+                sums = [0.0; 4];
+                (from, to) = (lo, lo);
+            }
+            while to < hi {
+                for (s, g) in sums.iter_mut().zip(line(to)) {
+                    *s += g;
+                }
+                to += 1;
+            }
+            while from < lo {
+                for (s, g) in sums.iter_mut().zip(line(from)) {
+                    *s -= g;
+                }
+                from += 1;
+            }
+            let [gxx, gyy, re, im] = sums;
+            if gxx <= 0.0 || gyy <= 0.0 || to <= from {
+                continue;
+            }
+            let lines = (to - from) as f64;
+            out.h[k] = (re / gxx * r_rms / d_rms, im / gxx * r_rms / d_rms);
+            out.raw_coherence[k] = ((re * re + im * im) / (gxx * gyy)).clamp(0.0, 1.0);
+            out.averages[k] = lines * fine_hz * record_s;
+            out.response_esd[k] = 2.0 * gyy / lines * (r_rms / fs_hz) * (r_rms / fs_hz);
+        }
+        out
     }
 
     /// Tikhonov-regularized inverse of an FRF: `Hinv = conj(H) / (|H|^2 + eps)`.

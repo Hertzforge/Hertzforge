@@ -26,9 +26,12 @@
   ],
   "quantities": [
    "control",
+   "control_error",
    "drive",
    "response",
    "time",
+   "spectrogram",
+   "frf",
    "coherence",
    "readings"
   ]

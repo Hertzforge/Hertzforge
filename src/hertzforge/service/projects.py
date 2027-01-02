@@ -15,9 +15,11 @@ import os
 import re
 import shutil
 import tempfile
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -26,7 +28,9 @@ from hertzforge.core.brought_in import says, waits
 from hertzforge.core.derivation import DerivationRecord, resting, void_acceptances
 from hertzforge.core.environment import (
     Environment,
+    by_a_map,
     content_hash,
+    how_mapped,
     issued_object,
     nothing_changes,
 )
@@ -53,6 +57,9 @@ from .protocol import (
     refused,
 )
 
+if TYPE_CHECKING:
+    from hertzforge.io.atomic import Held
+
 #: what `project.open` reads as a whole project (`Project.open`); anything
 #: else is a file to import into one
 PROJECT_SUFFIXES = ('.hforge', '.vdyn', '.mat', '.h5', '.hdf5', '.escdf')
@@ -69,6 +76,31 @@ class OpenProject:
                                                          compare=False)
     #: who last saved its file at this station (`station_saves.last`)
     saved_by: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    #: what the last save says of a file that is not the project's own (`project.save`'s `export`)
+    export: dict[str, str] | None = field(default=None, init=False, repr=False, compare=False)
+    #: which opening this is of the project in hand: a save, a Save As and a rename keep it, and what puts
+    #: another project in its place, or opens the same file again, has another
+    opened: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False, compare=False)
+    #: its file is from before projects had an id: the one given here is in it once it is saved
+    id_new: bool = field(default=False, init=False, repr=False, compare=False)
+    _key: tuple[str | None, str | None] | None = field(default=None, init=False, repr=False,
+                                                       compare=False)
+
+    def __post_init__(self) -> None:
+        if self.project.identity is None:
+            self.project.identity = uuid.uuid4().hex
+            self.id_new = self.project.file is not None
+
+    @property
+    def file_key(self) -> str | None:
+        """The one name of its file, whichever spelling or link it is open by; None where it has none.
+        The disk is asked once for each path: a summary does not wait for a drive."""
+        from hertzforge.io.atomic import key_of
+
+        file = self.project.file
+        if self._key is None or self._key[0] != file:
+            self._key = (file, None if file is None else key_of(file))
+        return self._key[1]
 
 
 def reading(state: OpenProject | None, call: Callable[..., Any], *args: Any) -> Any:
@@ -153,6 +185,8 @@ def summary(state: OpenProject) -> dict[str, Any]:
     whether its units are declared, the groups it is in, the core verbs
     that apply to it, the analysis settings it carries, and why it is
     stale when its source's settings changed after it was computed."""
+    from . import project_files, project_tests  # they read this module
+
     project = state.project
     labels = [group.get('role') or group.get('name') or f'Group {k + 1}'
               for k, group in enumerate(project.object_groups)]
@@ -198,6 +232,10 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if isinstance(obj, Environment):
             entry['events'] = _events_of(obj, project)
             entry['title'] = obj.title
+            if obj.rests_on is not None:
+                entry['rests_on'] = {'environment': obj.rests_on['environment'],
+                                     'component': obj.rests_on['component']['name'],
+                                     'map': obj.rests_on['map']['name']}
         if isinstance(obj, DerivationRecord):
             entry['derives'] = {
                 'environment': obj.aliases.get(obj.environment, obj.environment),
@@ -227,14 +265,17 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if name in run_folders:
             entry['run_folder'] = run_folders[name]
         objects.append(entry)
-    out = {'title': project.name, 'file': project.file, 'units': project.display_units,
+    out = {'title': project.name, 'file': project.file, 'key': state.file_key, 'opened': state.opened, 'id': project.identity,
+           'id_new': state.id_new, 'units': project.display_units,
            'modified': state.modified, 'objects': objects,
            'active_geometry': project.active_geometry
            if project.active_geometry in project else None,
            'links': [{'members': [m for m in group['members'] if m in project],
                       'role': group.get('role'), 'name': group.get('name') or ''}
                      for group in project.object_groups
-                     if any(m in project for m in group['members'])]}
+                     if any(m in project for m in group['members'])],
+           'details': project_files.details_of(project),
+           **project_tests.listed(project, run_folders)}
     if state.saved_by is not None and state.saved_by['agent']:
         at = str(state.saved_by['at'])
         out['saved_by'] = {'agent': state.saved_by['agent'], 'steps': state.saved_by['steps'],
@@ -289,9 +330,20 @@ def _changed(life: Environment, event: str, project: Any) -> dict[str, Any]:
     return {} if change is None else {'change': {key: change[key] for key in ('before', 'words')}}
 
 
+def _reached(source: Mapping[str, Any], project: Any) -> dict[str, str]:
+    """Which routes of a map a source came by, `reached` with the band of each and `reached_short`
+    without, and its `tag` where that is not its class; nothing for one that was not mapped."""
+    from hertzforge.core.component_map import reached_short
+
+    held = project.get(source['object'])
+    how = (source.get('mapped') or {}).get('reached') or ('' if held is None else how_mapped(held))
+    return {'reached': how, 'reached_short': reached_short(how),
+            **({'tag': 'mapped'} if by_a_map(how) else {})} if how else {}
+
+
 def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
     """An environment's events as the Specify workspace lists them: what each is, what it will
-    issue and has issued, and its sources by class, label and unit."""
+    issue and has issued, and its sources by class, label, unit and the route of a mapped one."""
     return [{'name': event['name'], 'kind': event['kind'], 'duration_s': event['duration_s'],
              'occurrences': event['occurrences'], 'location': event['location'],
              'form': life.form(event, project), 'total_s': plan['total_s'], 'needs': plan['needs'],
@@ -299,7 +351,8 @@ def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
                         for name, revision in plan['issued']],
              'sources': [{'object': source['object'], 'class': source['class'],
                           'label': source['label'],
-                          **({'unit': source['unit']} if source.get('unit') else {})}
+                          **({'unit': source['unit']} if source.get('unit') else {}),
+                          **_reached(source, project)}
                          for source in event['sources']],
              **_changed(life, event['name'], project)}
             for event, plan in zip(life.events, life.plan(), strict=True)]
@@ -307,9 +360,10 @@ def _events_of(life: Environment, project: Any) -> list[dict[str, Any]]:
 
 def _run_folders(project: Any) -> dict[str, str]:
     """The run folder each run record came from, by object name, where
-    that folder is still there: the folder of a run's converted file the
-    project was opened from or imported, for Show Folder and Delete Run."""
+    that folder is still there: the folder of a run's own file, or its
+    converted one, the project was opened from or imported, for Show Folder and Delete Run."""
     from hertzforge.io.native import is_run_file
+    from hertzforge.io.run_folder import recorded_in
 
     records = [name for name, obj in project.items() if kind_of(obj) == 'run_record']
     if not records:
@@ -317,10 +371,11 @@ def _run_folders(project: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for entry in project.data_index.records():
         path = entry.get('path')
-        if isinstance(path, str) and path and is_run_file(path):
+        folder = recorded_in(path) if isinstance(path, str) and path else None
+        if folder is not None:
             for name in entry.get('objects', ()):
                 if name in records:
-                    out[name] = os.path.dirname(os.path.abspath(path))
+                    out[name] = folder
     if project.file and is_run_file(project.file):
         for name in records:
             out.setdefault(name, os.path.dirname(os.path.abspath(project.file)))
@@ -371,6 +426,7 @@ def _refusal(error: Exception) -> ProtocolError:
         when = error.when.isoformat(timespec='seconds') if error.when else None
         return refused(str(error), 'file_changed', {
             'path': error.path, 'saved_by': error.who or None, 'saved_at': when,
+            **({'seen': error.now.said} if error.now else {}),
             'choices': ['save_as', 'open_again', 'overwrite']})
     return refused(str(error))
 
@@ -463,10 +519,10 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
     with no location (`Project.import_file`). What the file's reader said of
     it goes in `notes` where one is given."""
     import hertzforge as hz
+    from hertzforge.core.as_it_was import as_it_was
     from hertzforge.io import wav
 
     from . import bring_in  # these read modules that read this one
-    from .whole_steps import as_it_was
 
     path = _path(params, 'project.import')
     # the journal names a received file as the person had it, to be imported from beside the
@@ -512,7 +568,8 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
             # shares of full scale are in a unit only at the full scale it was stated of
             same = not wav.sniff(path) or bool(known[0].read_as) and known[0].read_as == \
                 wav.full_scale_of(options.get('scale'), options.get('units'))
-            added = _in_its_place(project, known[1], added, same)
+            with core_refusals():
+                added = project._in_its_place(known[1], added, same)
         if called is not None:
             project.name = called
     except BaseException as error:
@@ -718,45 +775,6 @@ def changed_on_disk(entry: Any) -> bool:
         return False                            # not at hand, which is said of it elsewhere
 
 
-def _in_its_place(project: Any, names: Sequence[str], added: Sequence[str],
-                  same: bool = True) -> list[str]:
-    """Put each object a file gave now in place of the one of its kind that came from the file
-    before, in the order the file has them; the names of what the file gave, as they are then.
-    `same` is whether its numbers are read as they were, so that a unit stated of them holds."""
-    from .ops_specify_names import no_unit
-    from .redo import in_place_of
-
-    left, out = list(names), []
-    for new in added:
-        old = next((name for name in left if kind_of(project[name]) == kind_of(project[new])), None)
-        if old is None:
-            out.append(new)
-            continue
-        left.remove(old)
-        with core_refusals():
-            project.check_not_issued(old)
-        was, now = project[old], project[new]
-        if getattr(was, 'source', None) and not getattr(now, 'source', None):
-            now.source = was.source             # what a person said of it is said of it still
-        silent = no_unit(now) if same else ()
-        if silent and was.reference_dof is None and was.num_records == now.num_records \
-                and list(was.response_dof) == list(now.response_dof):
-            now.define_units({k: was.ordinate_unit[k] or None for k in silent})
-        for held in (project.provenance, project.made_from, project.references,
-                     project.unresolved):
-            held.pop(old, None)
-            if new in held:
-                held[old] = held.pop(new)
-        project.data_index.forget_objects([old])
-        project.data_index.rename_object(new, old)
-        with in_place_of(project, [old]), project.journal_as(
-                f'project[{old!r}] = project[{new!r}]; project.remove({new!r})'):
-            project[old] = now
-            project.remove(new)
-        out.append(old)
-    return out
-
-
 def import_question(params: Mapping[str, Any], project: Any = None) -> dict[str, Any] | None:
     """What `project.import` asks before it reads the file, or None when it
     asks nothing: the question, the param its answer goes back in, and the
@@ -883,6 +901,42 @@ def _ask_left_out(project: Any, path: str) -> None:
                                             'choices': ['save_as', 'leave_out']})
 
 
+def _seen(params: Mapping[str, Any]) -> Held | None:
+    """The file a person was asked about, as the refusal that asked said it."""
+    from hertzforge.io.atomic import Held
+
+    if (said := params.get('seen')) is None:
+        return None
+    try:
+        return Held.of(said)
+    except (ValueError, AttributeError):
+        raise bad_request('project.save "seen" is what the refusal that asked said') from None
+
+
+def _ask_replace(project: Any, path: str, seen: Held | None) -> None:
+    """Ask before a save under another name takes the place of a file that is there and is not the
+    project's own, and again where the file is not the one `seen` when it was asked."""
+    from hertzforge.io.atomic import held, key_of
+    from hertzforge.io.escdf_objects import SUFFIXES
+    from hertzforge.io.native import hforge_path
+
+    target = path if path.lower().endswith(('.mat', *SUFFIXES)) else hforge_path(path)
+    if not os.path.exists(target) or project.file and key_of(target) == key_of(project.file):
+        return
+    try:
+        now = held(target)
+    except OSError as error:
+        raise _refusal(error) from None
+    if seen is None or now is None or not now.is_same(seen):
+        folder, name = os.path.split(target)
+        raise refused((f'{folder} already has a file named {name}. Saving over it replaces what '
+                       'it holds') if seen is None else
+                      f'{name} in {folder} was changed after the question about it, so nothing '
+                      'was written. Saving over it replaces what it holds now', 'file_exists',
+                      {'path': target, 'key': key_of(target), 'choices': ['save_as', 'replace'],
+                       **({'seen': now.said} if now else {})})
+
+
 def save(state: OpenProject | None, params: Mapping[str, Any],
          shown_in: str | None = None) -> str:
     """`project.save`: the project written to `path`, or to the file it
@@ -891,9 +945,12 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     who changed it and when, where that is known, and what can be done, and
     `overwrite` saves over it on purpose. A format that does not hold all the
     project does is refused too, with what it would leave out, until
-    `leave_out` says to. `shown_in` is the unit system of the page that saves,
+    `leave_out` says to. `ask_replace` refuses a file that is there and is not
+    the project's own, for a front end to ask about first. `seen` is what such a refusal said of
+    the file: one that changed after it is asked about again. A file of another format than .hforge
+    that is not the project's own is an export: the project is as unsaved after it as before. `shown_in` is the unit system of the page that saves,
     kept with the project; an agent's is kept where the project has none."""
-    from hertzforge.io.atomic import key_of, saved_by
+    from hertzforge.io.atomic import check, key_of, saved_by
 
     from . import station_saves  # it reads modules that read this one
 
@@ -912,22 +969,40 @@ def save(state: OpenProject | None, params: Mapping[str, Any],
     overwrite = params.get('overwrite', False)
     if not isinstance(overwrite, bool):
         raise bad_request('project.save "overwrite" is true or false')
+    ask_replace = params.get('ask_replace', False)
+    if not isinstance(ask_replace, bool):
+        raise bad_request('project.save "ask_replace" is true or false')
     leave_out = params.get('leave_out', False)
     if not isinstance(leave_out, bool):
         raise bad_request('project.save "leave_out" is true or false')
     if leave_out:
         state.project.agreed_left_out[path] = state.project.left_out_of(path)
+    seen = _seen(params)
     station_saves.refuse_a_persons(path)
+    if ask_replace:
+        _ask_replace(state.project, path, seen)
     _ask_left_out(state.project, path)
     if shown_in and (acting.agent() is None or state.project.display_units is None):
         state.project.shown_in(shown_in)
     try:
+        if overwrite and seen:
+            check(os.path.abspath(os.path.expanduser(path)), seen, 'after the question about it')
         written = state.project.save(path, compress=compress, overwrite=overwrite)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
-    state.modified = False
+    state.export = None
     station_saves.keep(state.project, written)
-    state.saved_by = station_saves.note(state.project, written)
+    noted = station_saves.note(state.project, written)
+    if key_of(written) == state.file_key:
+        state.modified = state.id_new = False
+        state.saved_by = noted
+    elif state.modified:
+        own = state.project.file
+        state.export = {
+            'note': f'{os.path.basename(written)} was written at {datetime.now():%H:%M} with the '
+                    'project as it was then.',
+            'unsaved': 'The project itself is still not saved'
+                       f'{f" in {os.path.basename(own)}" if own else ": save it as .hforge"}.'}
     agent, now = acting.agent(), state.project._known_files.get(key_of(written))
     if agent and now is not None:
         saved_by(written, now, f'the agent client {agent}')

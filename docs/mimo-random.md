@@ -30,8 +30,8 @@ A run goes through these steps in order:
 3. **Gates.** The multiple coherence and the condition number are checked against their limits.
    A failed gate holds the run.
 4. **Prediction.** The control law is run once against the identification, and the page shows
-   what it would ask of each drive and leave on each control. Nothing drives at test level until
-   the operator engages.
+   what it would ask of each drive and leave on each control, and whether each limit will be active,
+   where and by how much. Nothing drives at test level until the operator engages.
 5. **Control.** The level schedule runs: the ladder of levels, each held for its dwell, then full
    level for its time. Every loop the controller estimates the response, hands the law what it
    needs, checks the drive the law returns, applies its own caps and limits, and plays the next
@@ -71,6 +71,11 @@ row gets a role:
 | Control | A response the reference is written on | Unit, sensitivity, and its alarm and abort bands in dB below and above the reference (by default 3 dB and 6 dB each way) |
 | Limit | A monitored response the controller holds under its own ceiling | The PSD ceiling at full level, and the margin above it that aborts (by default 3 dB) |
 | Monitor | A response that is recorded and shown only | Unit and sensitivity |
+
+Inputs and drives are on two tabs, **Inputs** and **Outputs**, here as in the channel table of
+every test type: each shows its number of rows, the columns that apply, and, in words, any errors
+or warnings on its rows, so one on the tab not shown is seen. It is one table: every channel keeps
+its number, and a row given the other direction moves to the other tab.
 
 A limit channel is a monitor row with a limit entered. A limit can also be put on a combination of
 the controls: see [Virtual limits](#virtual-limits). Control names must be distinct, since the
@@ -541,8 +546,8 @@ law (the shape-constrained law usually needs much less drive).
 
 The Run step shows the run pages, and beside them the **Controls** dock with four cards: **Run**
 (Start, Stop, Abort, where the run is recorded, and what a hold waits for), **Level**, **Drives** and
-**Limits** (the limits in force). A card folds, moves or is put away from its menu, and the dock can be
-at the right or the bottom, or folded away. The **Level** card reads the level the controller is at, the loop count, how many controls have an rms error
+**Limits** (the limits in force). The arrow before a card's title folds
+it, its menu moves or hides it, and the dock can be at the right or the bottom, or folded to a strip. The **Level** card reads the level the controller is at, the loop count, how many controls have an rms error
 beyond their alarm and abort bands, the largest rms error and where it is, the time at this level
 and the time left, and the gates measured at identification. The **Drives** card lists each drive's
 rms against its ceiling, and its cap factor this loop (1 when the controller did not hold it down;
@@ -599,6 +604,17 @@ A grid of small plots for a window of up to eight controls:
   and Page Down from the keyboard). **Pin** keeps a chosen control first in the window while the
   rest scroll (P from the keyboard).
 - **Click a cell** to open it full size with the single-output plot's tools.
+
+### Control Error
+
+How far the controls are from their references in dB, on one pair of axes: the reference flat at 0,
+with the alarm and abort lines about it. **Control** picks one control; left alone, the page draws
+the four controls furthest out.
+
+Where a limit holds the drives down, every control is under its reference on purpose. There the
+limited channel takes the controls' place: its curve, **Active limit**, is its own spectrum over its
+limit, and the stretch is shaded and named, as in **Ch 12 Limit Active**. A limited motion is named by
+its label. The matrix grid still shows each control under its reference.
 
 ### The Error Spread
 
@@ -711,8 +727,8 @@ run id (`20261113-140000_mimo_random_m-0003`); a folder is never written over. T
 
 Nothing is written on the thread that makes the drive: each loop's numbers are copied and handed to
 the record's own writer, so a slow disk never delays a loop. The screen shows the folder and any
-problem writing it, and opens the run in Analysis, where the folder converts into an ordinary
-project with its channel table, its specification and its results (`docs/run-folder.md`, "What a
+problem writing it. Once the run has ended it is added to the open project, where Analysis shows it
+with its channel table, its specification and its results (`docs/run-folder.md`, "What a
 MIMO Random Run Saves"). A run that did not finish converts what it wrote, and says it is
 incomplete.
 

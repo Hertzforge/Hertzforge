@@ -78,7 +78,7 @@ describe('the MIMO TWR goldens', () => {
 		const r = readJson('response_mimo_twr_subscribe.json').result as MimoTwrSubscribeResult;
 		expect([...MTWR_CHANNEL_QUANTITIES]).toEqual([...MIMO_TWR_CHANNEL_QUANTITIES]);
 		for (const p of r.plots ?? []) if (p.channel !== undefined) expect(MIMO_TWR_CHANNEL_QUANTITIES).toContain(p.quantity);
-		expect(r.quantities).toHaveLength(15);
+		expect(r.quantities).toHaveLength(16);
 	});
 });
 

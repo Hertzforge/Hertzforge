@@ -30,7 +30,7 @@ ISSUE_STEPS = ('begin', 'record', 'cancel')
 #: a report waiting for its PDF, by the report object: the status it will
 #: carry and the page the shell prints. The report stays as it was until
 #: `record`, so a save in between writes nothing that was not recorded.
-_PENDING: dict[int, tuple[str, str]] = {}
+_PENDING: dict[int, tuple[str, str, dict[str, Any]]] = {}
 
 #: run first by the page printed: it draws its figures at print
 #: resolution (the page's `#print`), then asks for the print dialog once
@@ -471,7 +471,8 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
                                theme='light')
         finally:
             unmark(report, before)
-        _PENDING[id(report)] = (status, page)
+        # the details the page was written with: a word changed before it is printed is not in it
+        _PENDING[id(report)] = (status, page, dict(project.details))
         shown = marked(report, project)
         if shown is not report:
             # the record is of the report as it is; what is handed on says how it stands
@@ -502,7 +503,7 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
     with core_refusals():
         beside = points_file.files(report, project, path)
         written = points_file.write(beside)
-    status, page = _PENDING.pop(id(report))
-    mark_issued(report, status, project)
+    status, page, details = _PENDING.pop(id(report))
+    mark_issued(report, status, project, details)
     return {'entry': record_issue(report, page, pdf, os.path.basename(path)),
             **({'files': written} if written else {})}

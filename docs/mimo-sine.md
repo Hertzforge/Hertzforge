@@ -208,6 +208,13 @@ in the paired medians. In the law check it over-tests a steep reference by 2.59 
   law has been shown to hold such an article through a resonance that moves more than its own
   bandwidth.
 
+## Whether a Limit Will Be Active
+
+The review says for each limit channel whether its limit will hold the drive down at full level: over
+what frequencies and by how much at most, or how far under the limit the channel stays and where it
+comes nearest. It reads the drive the identification asks for. Where too much of the band has too
+little coherence to tell, it says so.
+
 ## The Sweep-Rate Warning
 
 Before you proceed, the review lists every resonance the identification found in the band where
@@ -294,8 +301,10 @@ The pages until you change them:
 
 - **Controls**: each control's amplitude against its reference (as held down while the notch is
   in) with its alarm and abort bands around it, and its phase against its reference phase.
-- **Error**: every control's error in dB with the alarm and abort band lines, the notch depth while
-  one is taken, and the readings.
+- **Control Error**: how far every control is from its reference in dB, flat at 0, with the alarm and
+  abort bands about it, and the readings. Where a limit is active the limited channel's error against
+  its bound is drawn in the controls' place, dash-dot-dot, and the stretch is shaded and labeled
+  **Ch 5 Limit Active**. Choose the controls it shows under **Channels** in the plot's settings.
 - **Limits**: each limit channel against its bound.
 - **Drives**: every drive's amplitude and phase as played.
 - **Identification**: the response from every drive to a control (in the control's unit per
@@ -329,7 +338,8 @@ hold, notch, alarm, unusable call, request and trip, and the end holds how the r
 report. Every input as read and every drive as played are kept as time histories unless the
 setup switches them off. The run is labeled SIM or HARDWARE from the station it ran on.
 
-**Open in Analysis** turns the folder into a project:
+Once the run has ended it is added to the open project (`docs/shell-layout.md`, "Tests in the
+project"), and **Open in Analysis** shows it there. What the folder holds becomes:
 
 | In the run folder | In the project |
 |---|---|

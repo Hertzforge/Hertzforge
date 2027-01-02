@@ -21,6 +21,8 @@
 	import MimoReference from './MimoReference.svelte';
 	import MimoSpace from './MimoSpace.svelte';
 	import MimoSummary from './MimoSummary.svelte';
+	import { sectionsOf } from './sections';
+	import { missingList } from './summary';
 	import { MIMO_SECTIONS } from './mimoSetup';
 	import MimoRunView from './views/MimoRunView.svelte';
 
@@ -93,6 +95,7 @@
 	onconfigure={() => tests.toConfigure()}
 	takeFocus={() => app.tests.takeFocus()}
 	missing={mimo.model.missing}
+	stand={missingList(sectionsOf(mimo)).length}
 	proceedTitle="Apply the setup and show the run: start identification from there."
 	{abortKeys}
 />

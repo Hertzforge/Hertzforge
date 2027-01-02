@@ -22,7 +22,8 @@ A run goes through these steps in order:
 2. **Arm.** The station opens, adopts its sample rate and passes its gate. Nothing is driven. When
    a shaker is given, the synthesized pulse is checked against its ratings first; a pulse over them
    blocks the run until the operator arms past it in their own words.
-3. **Identification.** A quiet burst, its peak held under a cap in volts. The controller estimates
+3. **Identification.** A quiet burst at a level under the test. Short plays from far below find the
+   drive that brings the control's response to it, never past the drive ceiling. The controller then estimates
    how the control channel answers at each component (and every limit channel whose gain was not
    supplied). A mean coherence under the hold stops the run before any pulse.
 4. **Review.** With the review hold on, the run waits with the identified gain on screen. Nothing
@@ -32,7 +33,7 @@ A run goes through these steps in order:
    drive there starts from a gain nobody measured. A warning does not hold the run on its
    own; it is in the log and the record either way.
 5. **Seed.** The control law gives the first gains from the identified gain. With limit channels,
-   the controller then plans a notch at full level where a limit channel's prediction would pass
+   the controller then plans a notch at full level, or at the schedule's highest level above it, where a limit channel's prediction would pass
    its bound. A full-level drive predicted over the drive abort ends the run before anything fires.
 6. **Pulses.** For each pulse: build the drive from the table at the level and check it (its
    volts, its predicted peak and kinematics); bring the station up with the pulse loaded; wait out
@@ -77,6 +78,13 @@ Channels).
   breakpoints run to that band or past it. The lowest band sets the pulse's length (a wavelet
   lasts several of its cycles), so a grid starting far under a hertz is refused at once, as a record
   longer than the controller timeout.
+
+**Scale the Test Spec** runs the whole target higher or lower: by a multiplier on its peak g (2x is
++6 dB), or by dB. The target stays as it was entered, so the original is kept in the setup; the run is
+of the scaled target, its alarm and abort bands move with it, a component table you supply is scaled
+with it, and the setup, the run screen and the report say what was applied. The levels are from the
+scaled target. The drive limits, the monitors and the limit channels' bounds do not scale. A scale over
+the original is marked and confirmed as a level above 0 dB is; one under it is only stated.
 
 Beside the target, the control service draws it on its grid with the alarm and abort bands, and the
 offline synthesis against it.
@@ -135,9 +143,15 @@ the bands the table has and fills the rest.
 
 - **Burst:** the synthesized pulse (its energy goes where the test drives) or a short broadband
   pulse, played at least 8 times and each read whole with the ring after it.
-- **Level under full:** how far under the full-level synthesis the burst is played, in dB.
-- **Burst peak at most:** the cap in volts peak; a burst over it is scaled down to it. Usual: a tenth
-  of the drive ceiling.
+- **Level under full:** how far under the full-level synthesis the burst brings the control's
+  response, peak against peak, in dB. The drive for it is found before the identification: the
+  burst is played a few times over, first at a hundredth of its cap, and stepped up on the response
+  each step reads until it is within 1 dB of the level. Each step is in the log with its volts and
+  its reading, and is a shot of its own in the record. An article the drive ceiling cannot bring to
+  the level stops the run at identification, with the figures.
+- **Burst peak at most:** your own cap in volts peak, under the drive ceiling. Usual: the drive
+  ceiling. Where the level needs more than your cap, the burst is played at the cap and the log
+  says so.
 - **Block length** of the estimate, and the **gain floor**: the identified gain is floored at this
   share of its peak before the law divides by it, so a band the system barely answers is not driven
   hard. A line the burst left without drive, with a coherence under 0.5, says nothing of the
@@ -145,10 +159,25 @@ the bands the table has and fills the rest.
   than itself: 1024 points at 51.2 kHz is a line every 50 Hz, enough from 100 Hz up. Setup from a
   specification sets a block that reaches its lowest band, up to 8192 points.
 - **Coherence it must reach:** the mean over the band. Under it the run holds before any pulse.
-- **Hold for review:** the run waits after identification with the identified gain and its
-  coherence on the Identification page; **Proceed** in the run bar goes on. The pre-run checks say
+- **Hold for review:** the run waits after identification; **Proceed** in the run bar goes on. The pre-run checks say
   the volts the largest pulse of the schedule needs, against the drive ceiling and the drive abort:
   over the abort, the run would stop before its first pulse.
+
+The **System ID** page, a tab of its own under the plots, shows the identification as it plays: the
+gain from drive to control and its coherence over the time history and the spectrogram, two by two,
+with the review under them. The window turns to the page as identification starts and as the run
+holds for review, and back to the page it was on as the run waits for its first pulse. A tab picked
+in between stays until the next of those moments.
+
+**What the review says.** When the identification is done the run reads every input, not only the
+control, and predicts the test at the highest level the schedule reaches: the drive in V peak
+against its ceiling and abort, and each channel's peak, its signal to noise, and a mark with a word
+and a symbol. The controls and the channels with a limit are listed first, problems on top, then
+every channel. Each channel with a limit says whether the limit will be active: "Limit will be
+active from 200 to 400 Hz: it holds the drive down on 4 bands, by up to 3.1 dB", or "Limit will not
+be active: 6.0 dB under it at the nearest, 317 Hz". A channel that did not answer the burst is
+marked dead: check its gauge and cable. The prediction takes the article to respond in proportion
+to the drive, and changes nothing in the run. The run log keeps it.
 
 **Not from a stored model.** An SRS test identifies at every start. A stored model
 ([article-model.md](article-model.md)) is offered in Random, Mixed Mode, TWR and MIMO Random, and not
@@ -159,7 +188,12 @@ here.
 - **Automatic** fires the schedule by itself, level by level. **Manual** waits for **Fire**; the
   operator steps the level 1 dB at a time or goes to a level of the table. The mode is fixed for the
   run. There are no trains or bursts in SRS shock.
-- **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
+- **Levels:** from the first level to full level, the last, each with its pulses. A new setup starts
+  with -12, -9, -6, -3 and 0 dB, or the list set as **Default Levels** in Configure. 0 dB is the test
+  spec. A level may go above it, up to +12: it is striped and named "Above Test Spec", and the
+  schedule says what it comes to and asks whether a minus sign is missing. Arm then asks once for a
+  confirmation, which the run's log keeps, and the report says that the run was set to go above its
+  test spec and when it did. The drive ceiling and every abort work as at any other level.
 - **When a level is done:** on passing pulses (the usual choice: a pulse passes when every band is
   inside the alarm band, but for a band a limit channel holds down reading low; the law keeps
   correcting until a level's pulses pass, and too many tries at one level end the run as not
@@ -208,7 +242,7 @@ asks for: a fixture's resonance, a sensitive part of the article.
   without a bound when it has none), and the **gain from the drive** to it: supplied as a table of
   frequency and g per volt, or measured by identification.
 
-At the seed the controller plans a notch: where a limit channel's prediction at full level would
+At the seed the controller plans a notch: where a limit channel's prediction at that level (full level, or the schedule's highest above it) would
 pass its bound, the drive is notched there, and the control SRS sits under the target in those
 bands by what the notch takes. Before each pulse it caps every component by what the predictions
 leave; a falling gain always wins. A band the notch cut, or one within half an octave of it, that
@@ -226,8 +260,8 @@ drive, a shot for identification and one for each pulse. With them off, the setu
 log, the target with its envelope, the synthesis, the identification and every pulse's results are
 still kept. A run whose folder cannot be written does not arm, and says which folder and why. Once
 armed, the run card names the folder; when recording has a problem the card says so and the run
-goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and opens
-its data in the Shock workspace (each pulse's time history and SRS, the target and its alarm and
+goes on. A finished run is added to the open project, and its end line offers **Open in Analysis**,
+which shows its data in Analysis (each pulse's time history and SRS, the target and its alarm and
 abort bands, the identification), and **Copy Folder Path**. The run has no capture of its own:
 the run folder is the one record.
 
@@ -253,10 +287,14 @@ prediction says that nothing was driven for it.
 The pages, each drawn from the control service's views:
 
 - **SRS:** the measured pulse's SRS against the target at the level fired, with the alarm and abort
-  bands.
+  bands. **Control Error**, in **+ Plot** beside **SRS**, draws the same in dB from the target: flat
+  at 0, with the alarm and abort lines about it. On the bands a limit channel's notch cut, the
+  channel's predicted SRS against the limit it is held to (its bound less the headroom) is drawn in
+  the control's place, dash-dot-dot, and the stretch is shaded and labeled **Ch 3 Limit Active**. The SRS plot
+  still shows the control under its target there.
 - **Pulse:** the measured pulse and the drive played.
 - **Kinematics:** velocity and displacement of the measured pulse.
-- **Identification:** the identified gain with its floor, and the coherence with the hold.
+- **System ID:** the identification as it plays, and its review (Identification, above).
 - **Limit Channels:** each limit channel's predicted SRS for the last drive against its bound and
   the bound less the headroom, and its gain, measured or supplied.
 - **Components:** each component's drive amplitude in the table in force, and the gains the law
@@ -283,5 +321,5 @@ resumes the run; otherwise it ends with a safe stop.
 | Aborted by a protection | A band outside the abort envelope, kinematics, drive, peak acceleration, or a monitor |
 | Aborted: an input overload | A sample of any input reached 98 % of its channel's range, while identifying or on a pulse. What it read is not the response, so nothing more fires on it; the end names the channel, its reading and its range. Raise the range or lower the level |
 | Stopped: the spectrum did not converge | Too many pulses at one level without a pass, or the run's pulse cap |
-| Stopped at identification | The coherence was too low |
+| Stopped at identification | The coherence was too low, or the drive ceiling could not bring the response to the identification's level |
 | Stopped: no usable gains from the control law | The law missed too many calls in a row, or its first gains were not usable |

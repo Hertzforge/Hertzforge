@@ -6,6 +6,8 @@
 
 import { TestFrom } from '$lib/acquire/setupFiles/testFrom.svelte';
 import { standNow } from '$lib/acquire/setupFiles/setupFilesOf';
+import { ProjectTests } from './projectTests.svelte';
+import { nameSaid } from '$lib/project/runNames';
 import type { SetupModule } from '$lib/acquire/setupFiles/setupFile';
 import { setEntryUnits } from '$lib/acquire/entryUnits.svelte';
 import { SERIES_RUN, type RunStores } from './liveRun';
@@ -14,11 +16,14 @@ import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry, type Syncable } from '$lib/acquire/syncRetry';
 import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
-import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
-import { forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { askToReplace, chooseFiles, chooseFolder, chooseObjectFile, chooseSavePath, confirmFirst as askFirst, discardUnsaved, hasFileMenu, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { fileIn, forgetProject, recentProjects, rememberProject, savedUnits, type Recent } from '$lib/project/recent';
+import { projectName } from '$lib/project/names';
+import { MOCK_RECENTS } from '$lib/protocol/mock/project';
 import { deletionQuestion, restsInSummary, saidToRest, type RestsOn } from '$lib/project/restsOn';
 import { StationPerson } from './station.svelte';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
+import { panes, PANES_KEY } from '$lib/shell/pane/panes.svelte';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, clickRecords, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
@@ -73,6 +78,8 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	FitStateView,
 	ProjectProgress,
 	UnitsTables,
+	DescribedFile,
+	ProjectDetails,
 	ProjectSummary,
 	ImportAnswer,
 	ImportQuestion,
@@ -82,7 +89,7 @@ import type { ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Regio
 	TableEdit,
 	TableView,
 	View,
-	Workspace, MatrixView } from '$lib/protocol/types';
+	AddedRun, SeatRequest, Workspace, MatrixView } from '$lib/protocol/types';
 import { asSentence, putRight, refusedFields } from '$lib/forms/told';
 import { defaultValues, hasObjectsFor, holdsNothing, objectKinds, objectVerb, reconcile, sendable, shownNow, rescaled, rescaledQuantities, validateAll, waitsFor, withFieldWords, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, withUnitsSent, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
@@ -90,6 +97,7 @@ import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { pageSession } from './pageSession';
 import { tell } from '$lib/shell/ask.svelte';
+import { LandingState, startsAtLanding } from './landing.svelte';
 import { addressOf, isMove, placeAt, type Place } from './places';
 import { readConfig, type ShellConfig } from './config';
 import { askMatrix } from '$lib/viz/askMatrix';
@@ -418,6 +426,21 @@ class AnalyzeState {
 		this.values = next;
 	}
 
+	/** The selection changed while no workspace on show drew it. */
+	private behind = false;
+
+	/** Who draws what the tree has selected: Analysis and Specify all of it, Report what it can take, and no other workspace any of it. */
+	private get readBy(): 'analysis' | 'report' | 'nobody' {
+		const { workspace } = this.app;
+		if (workspace === 'report') return 'report';
+		return STUDIES.has(workspace) ? 'analysis' : 'nobody';
+	}
+
+	/** Another workspace is on show: read the selection made while none drew it. */
+	catchUp(): void {
+		if (this.behind && this.readBy !== 'nobody') void this.showSelection(false, this.reading !== null);
+	}
+
 	/**
 	 * The tree's selection changed: ask the service what it shows, dropping answers overtaken by
 	 * later picks. `keepReading` redraws the selection under a reading without ending it.
@@ -450,8 +473,22 @@ class AnalyzeState {
 			// a scale typed for one set's stress is not another's
 			if (this.prefs.element_max) this.prefs = { ...this.prefs, element_max: null };
 		}
+		const readBy = this.readBy;
+		this.behind = false;
+		if (readBy !== 'analysis') {
+			// drawn nowhere now: `catchUp` reads it when a workspace that draws it is on show
+			this.behind = true;
+			this.shown = null;
+			this.showError = null;
+			if (readBy === 'nobody') {
+				this.actionSeq++;
+				this.actions = null;
+				return;
+			}
+		}
 		// a redraw of the same selection (the Averaging form typed into) offers what it did
 		if (!redraw) void this.loadActions();
+		if (readBy !== 'analysis') return;
 		if (!selection.objects.length || !this.app.project.summary) {
 			this.shown = null;
 			this.showError = null;
@@ -2064,6 +2101,10 @@ const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surface
 /** This page's name to the analysis service, the same across its reconnects and its reloads (`ProjectState.connected`). */
 export const PAGE_SESSION: string = pageSession(typeof window === 'undefined' ? null : window);
 
+const UNSAID: Bringing = { title: '', doing: '', unsaved: false, waited: 0 };
+
+const STILL = 'is still being brought back, and nothing can be opened in its place until it is here. Nothing was done.';
+
 /** The work a service kept from a session that ended without a save (`project.recovery`). */
 export interface Recovery {
 	id: string;
@@ -2072,6 +2113,8 @@ export interface Recovery {
 	file: string;
 	/** When the copy was written, as the service writes a time: "2026-03-04 12:02 UTC". */
 	at: string;
+	/** Which opening of a project it is of (`ProjectSummary.opened`); blank where it does not say. */
+	opened?: string;
 	/** The agent whose changes it holds; blank for a person's work. */
 	agent?: string;
 	/** The person whose work it is, where they gave a name. */
@@ -2084,12 +2127,62 @@ export interface Recovery {
 	said: string;
 }
 
+/** What the project form gives (`ProjectForm`): everything but the name may be blank. */
+export interface ProjectGiven {
+	title: string;
+	/** The folder its file is made in; blank for none yet. */
+	folder: string;
+	units: string | null;
+	details: Omit<ProjectDetails, 'article_said'>;
+}
+
+/** Why a form of the project's was refused, and the file that is there already where that is why. */
+export interface FormRefused {
+	words: string;
+	taken?: string;
+}
+
+/** A project the service has yet to give back to this page: what is still running on it is finished first. */
+export interface Bringing {
+	/** Its name; blank until the service says that it waits. */
+	title: string;
+	/** What it waits for, as the service names it ("Import"); blank where that has no name. */
+	doing: string;
+	unsaved: boolean;
+	/** How long this page has waited, in seconds, by the half second. */
+	waited: number;
+}
+
+/** How long a save waits to be told what its file is before it, to judge by where its answer does not come. */
+const LOOK_BEFORE_MS = 1_500;
+/** How long after a look that did not find the file written it is looked at once more. */
+export const LOOK_AGAIN_MS = 10_000;
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
 	/** How many times another project took the place of the one open: two may name everything alike. */
 	replaced = 0;
 	/** What is being done, in words ("Importing modal.nc4"), or null. */
-	busy = $state<string | null>(null);
+	get busy(): string | null {
+		return this.doing ?? (this.bringing ? (this.bringing.title ? `Bringing back ${this.bringing.title}` : 'Looking for the project of this page') : null);
+	}
+	set busy(doing: string | null) {
+		this.doing = doing;
+	}
+	private doing = $state<string | null>(null);
+	/**
+	 * Set from the page's start until the service says what project it has (`connected`), and again on
+	 * each new connection: nothing opens or is added until then, for it would take the place of work
+	 * this page does not show, or go with a project that is about to be replaced. The one state of it:
+	 * the landing page, the file acts, the notice and the runs that wait all go by it.
+	 */
+	get bringing(): Bringing | null {
+		// a connection this page has not named itself on yet
+		return this.claim ?? (this.claimedOn >= 0 && this.app.analysis.isOpen && this.claimedOn !== this.app.analysis.opens ? UNSAID : null);
+	}
+	private claim = $state.raw<Bringing | null>(null);
+	private broughtOrNot: (() => void)[] = [];
+	private withoutIt = false;
 	progress = $state.raw<ProjectProgress | null>(null);
 	error = $state<string | null>(null);
 	/** The object whose units are being declared, and its tables. */
@@ -2116,6 +2209,12 @@ export class ProjectState {
 	question = $state.raw<{ ask: ImportQuestion; file: string; refused?: string; typed?: number | string } | null>(null);
 	/** What the service said of the files brought in, a sentence each. */
 	importNotes = $state.raw<string[]>([]);
+	/** What the last save said of a file that is not the project's own, until the next one: a `note` that stays true, and what is so only while the project is `unsaved`. */
+	exportNote = $state.raw<{ note: string; unsaved?: string } | null>(null);
+	/** What a double-click in the tree did not do, and why, until the next pick. */
+	notOpened = $state<string | null>(null);
+	/** The test picked in the tree, by its id: its actions are its row's. */
+	testPicked = $state<string | null>(null);
 	/** The objects the last import brought in, by name. */
 	cameIn = $state.raw<string[]>([]);
 	/** Where a new name typed in the tree was refused: what was being renamed, and why, said beside its field. */
@@ -2132,8 +2231,20 @@ export class ProjectState {
 	recovery = $state.raw<Recovery[]>([]);
 	/** The copies a person put off answering, by id, until the page is opened again. */
 	putOff = $state.raw<string[]>([]);
-	/** A save refused because the file changed under the project, or (`without`) because its format does not hold all the project does: its ways on. */
-	changedFile = $state.raw<{ path: string; words: string; without?: boolean } | null>(null);
+	/** A save refused because the file changed under the project, because (`without`) its format does not hold all the project does, or because another file is `there`: its ways on. `seen` is that file as it was then. */
+	changedFile = $state.raw<{ path: string; key?: string; words: string; without?: boolean; there?: boolean; ask?: boolean; seen?: string } | null>(null);
+	/** A save whose answer did not come: which file it was to, what that was `before` where that is known, and what is known of it, looked up once the service is back. `exported` to a file that is not the project's own. */
+	unsure = $state.raw<{ path: string; before?: DescribedFile; exported: boolean; words: string; written: 'asking' | 'yes' | 'no' | 'unknown' } | null>(null);
+	/** The project's form on show: a new project's, this one's details, or the name a first save asks for. */
+	form = $state<'new' | 'details' | 'name' | null>(null);
+	/** Why the form was refused, said in it. */
+	formRefused = $state.raw<FormRefused | null>(null);
+	/** The first run of a project nobody named has ended: the frame asks for a name, over nothing. */
+	askName = $state(false);
+	/** The name was asked for after a run of this project: once is enough. */
+	private nameAsked = false;
+	/** A save asked for during a live run, of a project with no name: it is asked for when the run has ended. */
+	private saveWaits = false;
 	private answered: ((value: number | string | null) => void) | null = null;
 	/** The analysis service said it shows no file dialogs (`files.choose`): the top bar asks for a path. */
 	private noDialogs = $state(false);
@@ -2145,6 +2256,32 @@ export class ProjectState {
 		app.analysis.on('project.progress', (data) => {
 			if (this.busy) this.progress = data as unknown as ProjectProgress;
 		});
+		app.analysis.on('project.waiting', (data) => {
+			if (this.claim) this.claim = { ...this.claim, ...(data as unknown as Omit<Bringing, 'waited'>) };
+		});
+	}
+
+	/** The page is about to ask for its project: until it is told, it has none to show and offers no other. */
+	expect(): void {
+		this.claim = UNSAID;
+	}
+
+	/** Return once the page has the project it works on. */
+	async back(): Promise<void> {
+		if (this.bringing) await new Promise<void>((resolve) => this.broughtOrNot.push(resolve));
+	}
+
+	/** `back`, before `method` puts something in the project. A service that is away is said at once: what waits in the client is sent as the connection opens, before the page has its project back. */
+	async here(method: string): Promise<void> {
+		if (this.app.analysis.isOpen) await this.back();
+		if (!this.app.analysis.isOpen) throw new RequestError('offline', 'The analysis service is not connected.', method);
+	}
+
+	/** Whether a file act has to wait for the project of this page, which is then said. */
+	private heldUp(): boolean {
+		if (!this.bringing) return false;
+		this.error = `${this.bringing.title || 'The project of this page'} ${STILL}`;
+		return true;
 	}
 
 	/** A new summary from the service: the tree and Analyze's object choices follow. */
@@ -2205,6 +2342,8 @@ export class ProjectState {
 
 	private selected(next: Selection): void {
 		this.selection = next;
+		this.testPicked = null;
+		this.notOpened = null;
 		this.renaming = null;
 		this.renamingPart = null;
 		this.renamingSub = null;
@@ -2258,6 +2397,7 @@ export class ProjectState {
 	 * imported into it. Stops at the first refusal and says why.
 	 */
 	async openPaths(paths: string[]): Promise<void> {
+		if (this.heldUp()) return;
 		await this.openInOrder(openingOrder(paths));
 	}
 
@@ -2266,6 +2406,7 @@ export class ProjectState {
 	 * what `opensOnDrop` names opens: a data file is added to the project already open.
 	 */
 	async dropPaths(paths: string[]): Promise<void> {
+		if (this.heldUp()) return;
 		const empty = this.empty;
 		await this.openInOrder(openingOrder(paths, (path) => opensOnDrop(path, empty)));
 	}
@@ -2275,10 +2416,15 @@ export class ProjectState {
 		await this.importPaths(imports);
 	}
 
+	/** Why no file act can be done now, or null. */
+	get fileOff(): string | null {
+		return !this.app.analysis.isOpen ? 'The analysis service is not connected.' : this.bringing ? 'The project of this page is still being brought back.' : this.busy !== null ? 'The project is busy.' : null;
+	}
+
 	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
 	get empty(): boolean {
 		const s = this.summary;
-		return !s || (!s.file && s.objects.length === 0);
+		return !s || (!s.file && s.objects.length === 0 && !s.tests?.length);
 	}
 
 	/**
@@ -2286,10 +2432,11 @@ export class ProjectState {
 	 * contents (`sendFile`) and the service reads its copy. Stops at the first refusal and says why.
 	 */
 	async dropFiles(files: File[]): Promise<void> {
+		if (this.heldUp()) return;
 		const empty = this.empty;
 		const opens = files.find((file) => opensOnDrop(file.name, empty)) ?? null;
 		if (opens) {
-			if (this.summary?.modified && !(await askToReplace(this.summary.title, opens.name))) return;
+			if (this.summary?.modified && (this.askedOver('Another project can be opened in its place') || !(await askToReplace(this.summary.title, opens.name, this.app.projectTests?.unsavedSaid)))) return;
 			if (!(await this.received(opens, 'Opening', 'project.open'))) return;
 		}
 		for (const file of files) {
@@ -2299,6 +2446,7 @@ export class ProjectState {
 
 	/** Import files chosen in the browser, by their contents, under their own names; stops at the first refusal. */
 	async importFiles(files: File[]): Promise<boolean> {
+		if (this.heldUp()) return false;
 		return !(await this.eachOf(files, (file) => file.name, (file) => this.received(file, 'Importing', 'project.import'))).length;
 	}
 
@@ -2338,12 +2486,14 @@ export class ProjectState {
 		return this.eachOf(paths, baseName, (path) => this.importFile(path));
 	}
 
-	/** Open a project file in place of the project; false when the person keeps working instead. */
-	async open(path: string): Promise<boolean> {
-		if (this.summary?.modified && !(await askToReplace(this.summary.title, baseName(path)))) return false;
-		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path });
+	/** Open a project file in place of the project; false when the person keeps working instead. With `stay` the screen shown stays. */
+	async open(path: string, stay = false): Promise<boolean> {
+		if (this.heldUp()) return false;
+		if (this.summary?.modified && (this.askedOver('Another project can be opened in its place') || !(await askToReplace(this.summary.title, baseName(path), this.app.projectTests?.unsavedSaid)))) return false;
+		const ok = await this.call(`Opening ${baseName(path)}`, 'project.open', { path }, !stay);
 		if (ok) {
 			this.lost = null;
+			this.pastLanding();
 			this.remember();
 			await this.inItsUnits();
 		}
@@ -2351,36 +2501,66 @@ export class ProjectState {
 	}
 
 	/**
-	 * A control run's folder into the analysis side: opened as the project when the project holds
-	 * nothing yet, otherwise imported into it. The service converts the folder; the objects it
-	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
+	 * The run a folder holds, into the project that is open, an empty one too: a run never takes the
+	 * project's place. The service converts it and says which test it went to. A refusal is passed on.
 	 */
-	async takeRun(path: string, fresh = this.empty): Promise<string[]> {
+	async addRun(path: string, more: { test?: string; histories?: 'all'; opened?: string; id?: string } = {}): Promise<AddedRun> {
+		await this.here('project.add_run');
+		const mine = this.busy === null;
+		if (mine) {
+			this.busy = more.histories ? 'Bringing in the time histories' : 'Adding the run to the project';
+			this.progress = null;
+		}
+		try {
+			const res = await this.app.analysis.request<AddedRun>('project.add_run', { path, ...more });
+			this.noted(res, true);
+			this.apply(res.project);
+			this.pastLanding();
+			return res;
+		} finally {
+			if (mine) {
+				this.busy = null;
+				this.progress = null;
+			}
+		}
+	}
+
+	/** A file of a run's own folder, imported by its path: the objects it brought, selected. */
+	async takeFile(path: string): Promise<string[]> {
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
 		try {
-			let added: string[];
-			if (fresh) {
-				const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.open', { path });
-				this.apply(res.project);
-				added = res.project.objects.map((o) => o.name);
-			} else {
-				const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
-				this.noted(res, true);
-				this.apply(res.project);
-				added = res.added;
-			}
-			const names = added.filter((n) => this.summary?.objects.some((o) => o.name === n));
-			this.selected({ objects: names, records: {}, part: null, anchor: names[0] ?? null });
-			return names;
+			const res = await this.app.analysis.request<ImportAnswer>('project.import', { path });
+			this.noted(res, true);
+			this.apply(res.project);
+			return this.pick(res.added);
 		} finally {
 			this.busy = null;
 			this.progress = null;
 		}
 	}
 
-	importFile(path: string, units?: Record<string, string>): Promise<boolean> {
+	/** Select these objects, those of them the project holds. */
+	pick(names: string[]): string[] {
+		const held = names.filter((n) => this.summary?.objects.some((o) => o.name === n));
+		this.selected({ objects: held, records: {}, part: null, anchor: held[0] ?? null });
+		return held;
+	}
+
+	/** A test of the project picked: nothing of it is an object, so none is selected. */
+	pickTest(id: string): void {
+		this.selected(EMPTY);
+		this.testPicked = id;
+	}
+
+	/** A change to one of the project's tests; a refusal is shown. */
+	changeTest(doing: string, method: string, params: Record<string, unknown>): Promise<boolean> {
+		return this.call(doing, method, params, false);
+	}
+
+	async importFile(path: string, units?: Record<string, string>): Promise<boolean> {
+		if (this.heldUp()) return false;
 		return this.imported(`Importing ${baseName(path)}`, baseName(path), units ? { path, units } : { path });
 	}
 
@@ -2424,7 +2604,9 @@ export class ProjectState {
 	/** Show an import's question in the project panel; the number given, or null when cancelled. */
 	private ask(ask: ImportQuestion, file: string, refused?: string, typed?: number | string): Promise<number | string | null> {
 		this.answered?.(null);
-		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
+		// the question stands in the project pane, which the landing page does not have
+		this.pastLanding();
+		panes.set('project', false);
 		// the path typed has been taken; its box would cover the question
 		this.asking = null;
 		this.question = { ask, file, refused, typed };
@@ -2439,16 +2621,50 @@ export class ProjectState {
 		resolve?.(value);
 	}
 
-	/** Save to the project's file, or to `path`; `over` a file another window changed since, or `without` what its format does not hold, once the person says so. */
-	async save(path?: string, over = false, without = false): Promise<boolean> {
-		this.changedFile = null;
-		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}) }, false);
-		if (ok) this.remember(this.app.units.name ?? undefined);
-		else if (this.refusal && ['file_changed', 'format_leaves_out'].includes(String(this.refusal.reason))) {
-			this.changedFile = { path: String(this.refusal.detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(String(this.refusal.reason) === 'format_leaves_out' ? { without: true } : {}) };
+	/**
+	 * Save to the project's file, or to `path`; `over` a file another window changed since, or `without`
+	 * what its format does not hold, once the person says so. `ask` for a `path` no dialog of the system
+	 * has asked about: a file that is there is not written over unasked. `seen` is that file as it was
+	 * when a person was asked: changed since, it is asked about again.
+	 */
+	async save(path?: string, over = false, without = false, ask = false, seen?: string): Promise<boolean> {
+		this.changedFile = this.unsure = null;
+		const given = path ?? this.summary?.file;
+		// a name typed with no ending has the project's own
+		const to = !given || /\.(hforge|vdyn|mat|h5|hdf5|escdf)$/i.test(given) ? given : `${given}.hforge`;
+		const exported = !!to && /\.(mat|h5|hdf5|escdf)$/i.test(to) && to !== this.summary?.file;
+		this.busy = 'Saving';
+		const before = to ? await this.asItIs(to) : undefined;
+		const ok = await this.call('Saving', 'project.save', { ...(path ? { path } : {}), ...(over ? { overwrite: true } : {}), ...(without ? { leave_out: true } : {}), ...(ask ? { ask_replace: true } : {}), ...(seen ? { seen } : {}) }, false);
+		if (ok) {
+			this.remember(this.app.units.name ?? undefined);
+			if (path && this.summary?.file) this.app.projectTests?.savedOver();
+		} else if (this.refusal && ['file_changed', 'format_leaves_out', 'file_exists'].includes(String(this.refusal.reason))) {
+			const { reason, detail } = this.refusal;
+			const now = typeof detail?.seen === 'string' ? detail.seen : seen;
+			this.changedFile = { path: String(detail?.path ?? path ?? this.summary?.file ?? ''), words: this.refusal.message, ...(typeof detail?.key === 'string' ? { key: detail.key } : {}), ...(reason === 'format_leaves_out' ? { without: true } : reason === 'file_exists' ? { there: true } : {}), ...(ask ? { ask } : {}), ...(now ? { seen: now } : {}) };
 			this.error = null;
+		} else if (to && ['disconnected', 'timeout'].includes(this.refusal?.code ?? '')) {
+			this.unsure = { path: to, before, exported, written: 'asking', words: `The analysis service went away before it said whether ${baseName(to)} was written. The file is looked at once the service is back.` };
+			this.error = this.asking = null;
+			// on a connection that is there still, nothing else asks
+			if (this.app.analysis.isOpen && !this.bringing) void this.lookAtSave();
 		}
 		return ok;
+	}
+	/** A file as it is now, or undefined where that is not told soon: a drive that does not answer holds nothing up. */
+	private async asItIs(path: string): Promise<DescribedFile | undefined> {
+		if (!this.app.analysis.isOpen) return undefined;
+		let late: ReturnType<typeof setTimeout> | undefined;
+		const asked = this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] }).then(({ files }) => files?.[0], () => undefined);
+		const file = await Promise.race([asked, new Promise<undefined>((done) => (late = setTimeout(() => done(undefined), LOOK_BEFORE_MS)))]);
+		clearTimeout(late);
+		return file && (file.exists || file.gone) ? file : undefined;
+	}
+	/** Yes to what `changedFile` asks: saved there all the same, over the file as it was when that was asked. */
+	async saveOver(): Promise<boolean> {
+		const c = this.changedFile;
+		return !!c && this.save(c.path, !c.without && !c.there, c.without, c.ask, c.seen);
 	}
 
 	/** The open project's file goes to the head of the recent ones. */
@@ -2471,18 +2687,23 @@ export class ProjectState {
 	}
 
 	forget(path: string): void {
-		this.recent = forgetProject(path);
+		forgetProject(path);
+		this.recent = this.recent.filter((r) => r.path !== path);
 	}
 
 	/** Take back a copy the service kept, in place of the project. */
 	async restore(id: string): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
-		const agent = this.recovery.find((copy) => copy.id === id)?.agent || null;
+		const copy = this.recovery.find((each) => each.id === id);
+		const agent = copy?.agent || null;
 		const ok = await this.call('Restoring the work', 'project.recover', { id, action: 'restore' });
 		if (ok) {
 			this.fromAgent = agent;
 			this.recovery = this.recovery.filter((copy) => copy.id !== id);
 			this.lost = null;
+			this.app.projectTests?.restored(copy?.opened);
+			this.pastLanding();
 		}
 		return ok;
 	}
@@ -2490,6 +2711,7 @@ export class ProjectState {
 	/** Let a copy go for good. */
 	async discardRecovery(id: string): Promise<void> {
 		const copy = this.recovery.find((each) => each.id === id);
+		if (copy && this.askedOver('The copy can be discarded')) return;
 		if (copy && !(await askFirst(`The copy of ${copy.title} holds work that was not saved. Discarding it cannot be undone.`, 'Discard', 'Discard the Copy?'))) return;
 		try {
 			await this.app.analysis.request('project.recover', { id, action: 'discard' });
@@ -2501,13 +2723,143 @@ export class ProjectState {
 
 	/** An empty project in place of this one, after asking when this one has unsaved changes. */
 	async newProject(): Promise<boolean> {
+		if (this.heldUp()) return false;
 		if (!(await this.mayDiscard())) return false;
 		return this.call('Starting a project', 'project.new', {}, false);
 	}
 
+	/** There is a project to work on, or something asked in its pane: the packages are shown. */
+	private pastLanding(): void {
+		this.app.landing?.leave();
+	}
+
+	/** Whether nobody has named the project: it has no title and no file. */
+	get unnamed(): boolean {
+		return !!this.summary && projectName(this.summary.title, this.summary.file) === 'Project';
+	}
+
+	/** Why an act that asks something first is not done while a run is live. */
+	overLive(then: string): string {
+		return `A run is live, and nothing is asked over it. ${then} once it has ended.`;
+	}
+	/** Whether a question would stand over a live run: it is not asked, and the act is held with why. */
+	private askedOver(then: string): boolean {
+		if (!this.app.tests.live) return false;
+		this.error = this.overLive(then);
+		return true;
+	}
+
+	/** Show one of the project's forms, unless a run is live: nothing is asked over one. */
+	showForm(form: 'new' | 'details' | 'name'): void {
+		if (this.heldUp()) return;
+		if (this.app.tests.live) {
+			if (form === 'name') this.saveWaits = true;
+			this.error = form === 'new' ? 'A run is live. A new project can be started once it has ended.' : form === 'details' ? 'A run is live. The project details can be changed once it has ended.' : 'The project has no name yet. It is asked for, and the project saved, once the run has ended.';
+			return;
+		}
+		this.formRefused = null;
+		this.form = form;
+	}
+
+	closeForm(): void {
+		this.form = null;
+		this.formRefused = null;
+	}
+
+	/** A new project as its form gives it, in place of this one, after asking when this one has unsaved changes. With a folder its file is made at once. */
+	async create(given: ProjectGiven): Promise<boolean> {
+		if (this.heldUp()) return false;
+		if (!(await this.mayDiscard())) return false;
+		const { title, folder, units, details } = given;
+		const ok = await this.call(`Making ${title.trim()}`, 'project.new', { title: title.trim(), details, ...(units ? { units } : {}), ...(folder.trim() ? { folder: folder.trim() } : {}) }, false);
+		if (!ok) return this.refusedForm();
+		this.lost = null;
+		this.closeForm();
+		this.pastLanding();
+		if (units && units !== this.app.units.name) await this.app.units.choose(units).catch(() => undefined);
+		this.remember(units ?? undefined);
+		// who is starting the project is at the station, so it is not asked again
+		if (details.operator.trim() && !this.app.person.name) void this.app.person.answer(details.operator);
+		return true;
+	}
+
+	/** The project's name, details and units as its form gives them now. */
+	async setDetails(given: ProjectGiven): Promise<boolean> {
+		const { units, details } = given;
+		if (!(await this.call('Changing the project details', 'project.set_details', { details, ...(units ? { units } : {}) }, false))) return this.refusedForm();
+		const title = given.title.trim();
+		if (title && title !== projectName(this.summary?.title, this.summary?.file) && !(await this.retitle(title))) return this.refusedForm();
+		this.closeForm();
+		this.pastLanding();
+		if (units && units !== this.app.units.name) await this.app.units.choose(units).catch(() => undefined);
+		return true;
+	}
+
+	/** The first save of a project nobody named: its name, and its file in `folder`, or asked for as any other save's where that is blank. */
+	async nameAndSave(title: string, folder: string): Promise<boolean> {
+		const path = folder.trim() ? fileIn(folder, title) : '';
+		if (path && (await this.isThere(path))) {
+			this.formRefused = { words: `${folder.trim()} already has a file of that name. Give the project another name or another folder, or open that file.`, taken: path };
+			return false;
+		}
+		if (!(await this.retitle(title.trim()))) return this.refusedForm();
+		if (path && !(await this.save(path, false, false, true))) return this.refusedForm();
+		this.closeForm();
+		this.askName = false;
+		this.pastLanding();
+		if (!path) await this.fileAct('save');
+		return true;
+	}
+
+	/** Whether there is a file at `path` already; false where the service cannot say. */
+	private async isThere(path: string): Promise<boolean> {
+		try {
+			return (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] })).files[0]?.exists ?? false;
+		} catch {
+			return false;
+		}
+	}
+
+	/** What was refused is said in the form, and not over the packages as well. */
+	private refusedForm(): false {
+		const taken = this.refusal?.reason === 'file_exists' ? this.refusal.detail?.path : undefined;
+		this.formRefused = { words: this.error ?? this.changedFile?.words ?? this.unsure?.words ?? 'That did not go through.', ...(typeof taken === 'string' ? { taken } : {}) };
+		this.error = null;
+		this.changedFile = null;
+		return false;
+	}
+
+	/** The project's name given after a run, without a save. */
+	async nameIt(title: string): Promise<boolean> {
+		const ok = await this.retitle(title.trim());
+		if (ok) this.askName = false;
+		return ok;
+	}
+
+	/** A run ended: a save that waited is taken up, and where this window `ran` it, a project nobody named is asked for its name, once. */
+	runEnded(ran = true): void {
+		if (!this.unnamed) return;
+		if (this.saveWaits) {
+			this.saveWaits = false;
+			this.nameAsked = true;
+			this.error = null;
+			this.showForm('name');
+		} else if (ran && !this.nameAsked) {
+			this.nameAsked = true;
+			this.askName = true;
+		}
+	}
+
+	/** A folder chosen in the system's dialog; null where it was cancelled or none is shown. */
+	async chooseFolder(start = ''): Promise<string | null> {
+		if (hasNativeFiles()) return chooseFolder('Save In', start);
+		return (await this.dialogPaths('folder', ''))?.[0] ?? null;
+	}
+
 	/**
 	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
-	 * project the service kept when the connection before broke off. A project the tree shows that
+	 * project the service kept when the connection before broke off, once nothing runs on it any
+	 * more; until then the page says so and opens nothing (`bringing`). A project the tree shows that
 	 * the service no longer holds (it was restarted, or the page was away too long) is said to be
 	 * gone, and the connection's empty project takes its place.
 	 */
@@ -2516,24 +2868,39 @@ export class ProjectState {
 		const opened = this.app.analysis.opens;
 		if (opened === this.claimedOn) return;
 		this.claimedOn = opened;
+		this.claim = UNSAID;
 		if (this.app.config.embed && this.app.config.projectOf) return this.join();
 		const had = this.summary;
+		this.withoutIt = false;
+		const from = Date.now();
+		let answered = false;
+		const clock = setInterval(() => {
+			if (this.claim) this.claim = { ...this.claim, waited: Math.round((Date.now() - from) / 500) / 2 };
+		}, 500);
 		try {
-			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
-			void this.readRecovery();
-			if (res.project && this.summary === had) {
-				this.apply(res.project);
-				if (had) this.kept = res.project.title;
+			const project = await this.claimed(opened);
+			// the connection broke before the answer: the next one asks, and the page still waits
+			if (project === undefined) return;
+			answered = true;
+			void this.readRecovery().then(() => {
+				if (this.withoutIt) void this.askForLeft(opened);
+			});
+			if (project) {
+				this.apply(project);
+				if (had) this.kept = project.title;
 				return;
 			}
-		} catch {
-			// the first open or import says what is wrong
+		} finally {
+			clearInterval(clock);
+			if (answered && this.claimedOn === opened) this.brought();
 		}
 		if (had && this.summary === had) {
-			this.lost = { title: had.title, file: had.file, unsaved: had.modified };
+			if (!this.withoutIt) {
+				this.lost = { title: had.title, file: had.file, unsaved: had.modified };
+				this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
+			}
 			this.selection = EMPTY;
 			this.summary = null;
-			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
 		}
 		if (this.summary) return;
 		try {
@@ -2544,12 +2911,89 @@ export class ProjectState {
 		}
 	}
 
-	private async readRecovery(): Promise<void> {
+	/** The page has the project it works on, or knows that there was none. */
+	private brought(): void {
+		this.claim = null;
+		for (const go of this.broughtOrNot.splice(0)) queueMicrotask(go);
+		if (this.error?.endsWith(STILL)) this.error = null;
+		void this.lookAtSave();
+	}
+
+	/** Whether the save that had no answer was written, by what the file is now. */
+	private async lookAtSave(again = false): Promise<void> {
+		const was = this.unsure;
+		if (!was || (was.written !== 'asking' && !again)) return;
+		const { path, before } = was;
+		const name = baseName(path);
+		// a service that was only frozen goes on with the save after this
+		const notYet = { written: 'no', words: `${name} had not been written when it was looked at; it may still be being written.` } as const;
+		let next: Pick<typeof was, 'words' | 'written'>;
+		try {
+			const [file] = (await this.app.analysis.request<{ files: DescribedFile[] }>('project.describe', { paths: [path] })).files;
+			// by what the file was, and by no clock: a server's may be ahead of this computer's
+			if (!file.exists) next = file.gone ? notYet : { written: 'unknown', words: `${name} cannot be looked at now. ${file.problem}` };
+			else if (!before) next = { written: 'unknown', words: `${name} is there, but what it was before the save is not known.` };
+			else if (before.exists && before.changed_unix === file.changed_unix && before.size === file.size) next = notYet;
+			else next = { written: 'yes', words: `${name} was written: it ${before.exists ? 'has changed since before the save' : 'was not there before the save'}.${file.problem ? ` ${file.problem}` : ''}` };
+		} catch (err) {
+			if (err instanceof RequestError && ['disconnected', 'offline'].includes(err.code)) return;
+			next = { written: 'unknown', words: `${name} cannot be looked at now: ${message(err)}` };
+		}
+		if (this.unsure !== was) return;
+		const said = (this.unsure = { ...was, ...next });
+		if (next.written !== 'yes' && !again) setTimeout(() => this.unsure === said && void this.lookAtSave(true), LOOK_AGAIN_MS);
+	}
+
+	/** The project the service holds for this page, null for none; undefined where the connection `opened` did not last until the answer. */
+	private async claimed(opened: number): Promise<ProjectSummary | null | undefined> {
+		for (;;) {
+			try {
+				return (await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION })).project;
+			} catch (err) {
+				if (this.app.analysis.opens !== opened) return undefined;
+				if (!(err instanceof RequestError)) return null;
+				if (err.code === 'disconnected' || err.code === 'offline') return undefined;
+				// a service that was silent may hold it all the same, and is asked again; what
+				// else it says, the first open or import says too
+				if (err.code !== 'timeout') return null;
+			}
+		}
+	}
+
+	/** Begin with an empty project in place of one whose work does not end. What was not saved in it is kept, and offered as `recovery`. */
+	async goOn(): Promise<void> {
+		if (!this.bringing) return;
+		this.withoutIt = true;
+		try {
+			await this.app.analysis.request('project.claim', { session: PAGE_SESSION, without: true });
+		} catch (err) {
+			this.withoutIt = false;
+			this.error = message(err);
+		}
+	}
+
+	/**
+	 * The page went on without a project whose work did not end. What was not saved in it is a copy to
+	 * restore only once its own connection has ended, which nothing says here: so it is asked for
+	 * again, less and less often, for as long as this connection lasts.
+	 */
+	private async askForLeft(opened: number): Promise<void> {
+		const known = new Set(this.recovery.map((copy) => copy.id));
+		for (let wait = 5; ; wait = Math.min(2 * wait, 60)) {
+			await new Promise((resolve) => setTimeout(resolve, 1000 * wait));
+			if (!this.app.analysis.isOpen || this.app.analysis.opens !== opened) return;
+			// one that was restored or discarded meanwhile is not offered again: the service has it no more
+			await this.readRecovery(true);
+			if (this.recovery.some((copy) => !known.has(copy.id))) return;
+		}
+	}
+
+	private async readRecovery(again = false): Promise<void> {
 		try {
 			this.recovery = (await this.app.analysis.request<{ copies?: Recovery[] }>('project.recovery', {})).copies ?? [];
 		} catch {
-			// a service that keeps no copies has none to offer
-			this.recovery = [];
+			// a service that keeps no copies has none to offer; what it offered before stands
+			if (!again) this.recovery = [];
 		}
 	}
 
@@ -2558,13 +3002,14 @@ export class ProjectState {
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.join', { session: this.app.config.projectOf });
 			this.apply(res.project, false);
+			this.brought();
 		} catch {
 			// the window's page is not connected yet: it says so again when its project changes
 		}
 	}
 
 	private async mayDiscard(): Promise<boolean> {
-		return !this.summary?.modified || (await discardUnsaved(this.summary.title));
+		return !this.summary?.modified || (!this.askedOver('Another project can take its place') && (await discardUnsaved(this.summary.title, this.app.projectTests?.unsavedSaid)));
 	}
 
 	/** The project's own name typed over on its row. */
@@ -2600,8 +3045,14 @@ export class ProjectState {
 	 * own machine (`hertzforge` with no command), and where it shows none the top bar asks for a path.
 	 */
 	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as', browse = false): Promise<void> {
+		if (this.heldUp()) return;
 		if (what === 'new') {
-			await this.newProject();
+			this.showForm('new');
+			return;
+		}
+		// the first save of a project nobody named asks for its name
+		if ((what === 'save' || what === 'save-as') && this.unnamed) {
+			this.showForm('name');
 			return;
 		}
 		if (what === 'save' && this.summary?.file && !this.summary.file.endsWith('.vdyn')) {
@@ -2648,7 +3099,7 @@ export class ProjectState {
 	 * cancelled, null when the service shows none, which is remembered so the next act goes straight
 	 * to the typed path.
 	 */
-	private async dialogPaths(purpose: 'open' | 'import' | 'save', name: string): Promise<string[] | null> {
+	private async dialogPaths(purpose: 'open' | 'import' | 'save' | 'folder', name: string): Promise<string[] | null> {
 		if (this.noDialogs) return null;
 		try {
 			const res = await this.app.analysis.request<{ paths: string[] }>('files.choose', name ? { purpose, name } : { purpose });
@@ -2904,7 +3355,7 @@ export class ProjectState {
 
 	/** Whether an act was done; one that was refused says why in the app's box, for the tree's own line may be scrolled away. */
 	private said(title: string, done: boolean): boolean {
-		if (!done && this.error && tell(title, this.error)) this.error = null;
+		if (!done && this.error && !this.app.tests.live && tell(title, this.error)) this.error = null;
 		return done;
 	}
 
@@ -2926,7 +3377,7 @@ export class ProjectState {
 			unsure = !!this.summary?.objects.some((o) => o.derives && !names.includes(o.name));
 		}
 		const question = deletionQuestion(names, rests, unsure, what);
-		return question === null || askFirst(question, 'Delete');
+		return question === null || (!this.askedOver('It can be deleted') && askFirst(question, 'Delete'));
 	}
 
 	/** Delete sub-items by index: records, modes, channels or photos (`project.delete_parts`). */
@@ -3018,7 +3469,7 @@ export class ProjectState {
 		try {
 			return await send({});
 		} catch (err) {
-			if (!(err instanceof RequestError) || ![err.code, err.reason].includes('voids_signature') || !(await askFirst(err.message, 'Go On'))) throw err;
+			if (!(err instanceof RequestError) || ![err.code, err.reason].includes('voids_signature') || this.app.tests.live || !(await askFirst(err.message, 'Go On'))) throw err;
 			return send({ void_signatures: true });
 		}
 	}
@@ -3035,14 +3486,15 @@ export class ProjectState {
 				const left = (res as { recovery?: Recovery[] }).recovery ?? [];
 				this.recovery = [...left, ...this.recovery.filter((copy) => !left.some((each) => each.id === copy.id))];
 			}
-			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.cameIn = []), this.app.report.leave());
+			if (method === 'project.open' || method === 'project.new') (this.replaced++, (this.importNotes = []), (this.exportNote = null), (this.cameIn = []), (this.askName = this.nameAsked = this.saveWaits = false), this.app.report.leave());
 			if (method === 'project.open' || method === 'project.new' || method === 'project.save') this.fromAgent = null;
+			if (method === 'project.save') this.exportNote = (res as { export?: { note: string; unsaved: string } }).export ?? null;
 			// an import's own notes are kept once its questions are answered
 			if (method !== 'project.import') this.noted(res as { notes?: string[] });
 			this.apply(res.project);
 			if (show) {
-				// any other workspace goes to the analysis
-				if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
+				// any other workspace goes to the analysis; nothing leaves the screen of a live run
+				if (!STUDIES.has(this.app.workspace) && !this.app.atRun) this.app.workspace = ANALYSIS;
 				this.app.analyze.selectProject();
 			}
 			return res;
@@ -3059,35 +3511,21 @@ export class ProjectState {
 
 // ---------------------------------------------------------------------------------------------
 
-const CONSOLE_KEY = 'hertzforge.console.shown';
-
 /**
  * The console: the session as Python along the bottom of the window. It
  * shows the project's journal, every verb and settings change as the line that replays it,
  * read-only, to be copied into a script; nothing is typed into it (Brandon, 2026-08-30).
  */
 export class ConsoleState {
-	shown = $state(false);
 	lines = $state.raw<string[]>([]);
 	error = $state<string | null>(null);
 	private seq = 0;
 
-	constructor(private readonly app: AppState) {
-		try {
-			this.shown = localStorage.getItem(CONSOLE_KEY) === '1';
-		} catch {
-			// closed
-		}
-	}
+	constructor(private readonly app: AppState) {}
 
-	toggle(): void {
-		this.shown = !this.shown;
-		try {
-			localStorage.setItem(CONSOLE_KEY, this.shown ? '1' : '0');
-		} catch {
-			// kept for this session only
-		}
-		if (this.shown) void this.sync();
+	/** On show, in its pane at the bottom of the window. */
+	get shown(): boolean {
+		return !panes.folded('console');
 	}
 
 	/** The journal as the service holds it now; asked again whenever the project changes. */
@@ -3125,6 +3563,8 @@ export class AppState {
 
 	readonly analyze: AnalyzeState;
 	readonly project: ProjectState;
+	/** What the window opens on while there is no project. */
+	readonly landing: LandingState;
 	/** The Specify workspace: the service life, its stages and their forms. */
 	readonly specify: SpecifyState;
 	readonly fit: FitState;
@@ -3174,6 +3614,8 @@ export class AppState {
 	readonly mimo: HeldMimoState;
 	/** Acquire & Control's test types and which screen it shows. */
 	readonly tests: TestTypeView;
+	/** The project's tests: which one each screen works in, and how setups and runs get there. */
+	readonly projectTests: ProjectTests;
 	/** From a specification in the project to the test it is for. */
 	readonly testFrom: TestFrom;
 	/** The Random run's display: its pages and plots, and the data this window asks for. */
@@ -3238,13 +3680,11 @@ export class AppState {
 	readonly calibrate: CalibrateStore;
 	/** Sensor calibration (Calibrate's Accelerometer tab). */
 	readonly calibrateSensor: SensorCalibrateStore;
-	/** The workspace rail is minimized, for the plots to have the screen (kept for the session). */
-	railCollapsed = $state(false);
 	private windows = 0;
 
 	constructor(config: ShellConfig) {
 		this.config = config;
-		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer(), 80) : undefined;
+		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer((folder) => this.outcomeOf(folder), config.mockClaimMs), 80) : undefined;
 		// the analysis service names every request it is still working on every few seconds, so a
 		// request to it times out only once it has gone silent, however long the answer takes
 		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory });
@@ -3256,7 +3696,10 @@ export class AppState {
 			return view?.view === 'spectrum' ? view : null;
 		});
 		this.analyze = new AnalyzeState(this);
+		this.landing = new LandingState(this, startsAtLanding(config, typeof location === 'undefined' ? null : location.hash));
 		this.project = new ProjectState(this);
+		// the mock service has a few projects to open; a real one's are those opened here before
+		if (config.mock && !this.project.recent.length) this.project.recent = MOCK_RECENTS;
 		this.specify = new SpecifyState(this);
 		this.fit = new FitState(this);
 		this.report = new ReportState(this);
@@ -3267,7 +3710,7 @@ export class AppState {
 		// A display window observes: it never takes the main window's lease or edits a setup.
 		this.acquire = new AcquireState(this.control, config.popout ? { session: null, local: null, drafts: false } : { tables: this.analysis, onProject: (summary) => this.project.apply(summary) });
 		const runHost = {
-			bring: (folder: string) => this.project.takeRun(folder),
+			bring: (folder: string, more?: boolean) => this.projectTests.bring(folder, more),
 			show: (workspace: Workspace) => {
 				this.go(workspace);
 				this.analyze.selectProject();
@@ -3278,7 +3721,8 @@ export class AppState {
 			request: <R,>(method: string, params: Record<string, unknown>) => this.analysis.request<R>(method, params),
 			control: (method: string, params: Record<string, unknown>) => this.control.request(method, params),
 			desktop: config.mock ? null : desktopRunFiles(),
-			confirm: confirmFirst
+			confirm: confirmFirst,
+			deleted: (folder: string) => this.projectTests.forget(folder)
 		});
 		this.shockRunOpen = new RunOpen(runHost, 'classical_shock');
 		this.srsRunOpen = new RunOpen(runHost, 'srs');
@@ -3296,7 +3740,7 @@ export class AppState {
 		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
 		this.modelFinderRunOpen = new RunOpen(runHost, 'model_finder');
 		// the stored model alone, imported from its own folder so that it opens on its page
-		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeRun(`${folder}/model.json`, false) }, 'model_finder');
+		this.modelFinderModelOpen = new RunOpen({ ...runHost, bring: (folder: string) => this.project.takeFile(`${folder}/model.json`) }, 'model_finder');
 		this.mimo = new HeldMimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -3319,9 +3763,16 @@ export class AppState {
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.testFrom = new TestFrom(this);
 		this.acquire.standNow = (module) => standNow(this, module);
+		this.projectTests = new ProjectTests(this, { page: PAGE_SESSION, ...(config.popout ? { storage: null } : {}) });
+		// a display window watches: it saves no setup and adds no run
+		if (!config.popout) {
+			this.acquire.applied = (module, given, key) => this.projectTests.applied(module, given, key);
+			this.series.onLoaded = (name) => void this.projectTests.seriesLoaded(name);
+		}
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
 			setupTitle: () => this.acquire.held?.config.title ?? (config.popout ? null : this.acquire.setup.title),
+			...(config.popout ? {} : { run: () => this.acquire.run }),
 			showing: () => config.popout || (this.workspace === 'acquire' && this.tests.screen === 'random' && this.acquire.tab === 'live'),
 			page: config.page
 		});
@@ -3337,6 +3788,7 @@ export class AppState {
 			this.control,
 			{
 				setupTitle: () => this.shock.status?.title ?? (config.popout ? null : this.shock.setup.title),
+				...(config.popout ? {} : { run: () => this.shock.status }),
 				showing: () => shockPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'shock' && this.shock.step === 'run'),
 				page: shockPopout ? config.page : null
 			},
@@ -3379,6 +3831,7 @@ export class AppState {
 			this.control,
 			{
 				setupTitle: () => this.srs.status?.title ?? (config.popout ? null : this.srs.setup.title),
+				...(config.popout ? {} : { run: () => this.srs.status }),
 				showing: () => srsPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'srs' && this.srs.step === 'run'),
 				page: srsPopout ? config.page : null
 			},
@@ -3387,6 +3840,7 @@ export class AppState {
 		const sinePopout = config.popout && config.popoutTest === 'sine';
 		this.sineViews = new SineViewsState(this.control, {
 			setupTitle: () => this.sine.status?.title ?? (config.popout ? null : this.sine.setup.title),
+			...(config.popout ? {} : { run: () => this.sine.status }),
 			showing: () => sinePopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'sine' && this.sine.step === 'run'),
 			page: sinePopout ? config.page : null
 		});
@@ -3421,7 +3875,6 @@ export class AppState {
 			showing: () => !config.popout && this.workspace === 'acquire' && this.tests.screen === 'playback' && this.playback.step === 'run',
 			runId: () => this.playback.now?.run_id ?? null
 		});
-		this.railCollapsed = readSession(RAIL_KEY) === '1';
 	}
 
 	/** In mock mode, a display window shares the main window's mock service. */
@@ -3434,11 +3887,6 @@ export class AppState {
 		const server = createControlServer(config.mockControl);
 		shareMock(server, 110);
 		return mockSocketFactory(server, 110);
-	}
-
-	toggleRail(): void {
-		this.railCollapsed = !this.railCollapsed;
-		writeSession(RAIL_KEY, this.railCollapsed ? '1' : null);
 	}
 
 	/**
@@ -3525,10 +3973,89 @@ export class AppState {
 		};
 	}
 
-	/** The live run is the screen on show, so the top bar need not offer it. */
-	get runOnScreen(): boolean {
+	/** How the run recorded in `folder` ended, while a screen still has it: what the mock analysis service cannot read. */
+	private outcomeOf(folder: string): string | null {
+		const runs = Object.values(this.runs) as { run?: { record?: { folder: string } | null; end?: { outcome: string } | null } | null }[];
+		return runs.find((s) => s.run?.record?.folder === folder)?.run?.end?.outcome ?? null;
+	}
+
+	/** The run log fills the window, and every package is behind it. */
+	get logFills(): boolean {
+		return this.runLog.shown && !this.runLog.windowed && this.runLog.alone && !panes.shut('runlog');
+	}
+
+	/** The live run is the screen a person is at. */
+	get atRun(): boolean {
 		const live = this.tests.live;
 		return live !== null && this.workspace === 'acquire' && this.tests.screen === live;
+	}
+
+	/** The live run's screen is on show, so the top bar need not offer the run and its Stop and Abort. */
+	get runOnScreen(): boolean {
+		return this.atRun && !this.logFills;
+	}
+
+	/** What an agent asks for that no pane on show says: its activity stands beside a test's screen, and can be folded there. */
+	get requestsUnseen(): SeatRequest[] {
+		const shown = this.workspace === 'acquire' && this.tests.type(this.tests.screen as TestTypeId) !== undefined && !this.logFills && !panes.folded('agent');
+		return shown ? [] : this.acquire.agent.pending;
+	}
+
+	/** To the pane where an agent's request is answered, open and beside a test's screen: the live run's, else the last one shown, else the one asked for. */
+	showRequest(): void {
+		this.runLog.alone = false;
+		this.go('acquire');
+		if (this.tests.type(this.tests.screen as TestTypeId) === undefined) {
+			const asked = this.acquire.agent.pending[0]?.runs[0]?.module as TestTypeId | undefined;
+			this.tests.choose(this.tests.live ?? this.tests.last ?? asked ?? 'random');
+		}
+		panes.set('agent', false);
+	}
+
+	/** A test's run is what is on show: its Run step, or the screen of the run that is live. */
+	get runShowing(): boolean {
+		if (this.workspace !== 'acquire') return false;
+		if (this.atRun) return true;
+		const screen = this.tests.screen;
+		if (screen === 'random') return this.acquire.tab === 'live';
+		const store = screen ? this.runs[screen as keyof RunStores] : undefined;
+		return !!store && 'step' in store && store.step === 'run';
+	}
+
+	/**
+	 * A row of the project tree double-clicked, in any workspace: what it is opens where it is read
+	 * or worked in, a setup on its test's screen, a run and data in Analysis and a report in Report.
+	 * Renaming is F2 and the row's menu. Nothing leaves the screen of a live run, and nothing opened
+	 * here is applied: a setup waits in its screen's draft, with its table to be reviewed.
+	 */
+	openFromTree(name: string): void {
+		const kind = this.project.summary?.objects.find((o) => o.name === name)?.kind;
+		if (!kind) return;
+		const run = this.projectTests.runOf(name);
+		if (this.runOnScreen) {
+			this.project.notOpened = `${run ? 'The run' : nameSaid(name)} is selected. It opens once the run has ended, or from another package.`;
+			return;
+		}
+		if (kind === 'test_setup' && this.config.control) {
+			void this.projectTests.openSetupNamed(name).then((why) => (this.project.notOpened = why));
+			return;
+		}
+		if (run) {
+			this.projectTests.showRun(run);
+			return;
+		}
+		if (kind === 'report') {
+			this.go('report');
+			void this.report.show(name);
+			return;
+		}
+		this.go(ANALYSIS);
+	}
+
+	/** A test's own row double-clicked: its screen, with its setup there to be reviewed and applied. */
+	openTestFromTree(id: string): void {
+		const test = this.projectTests.all.find((t) => t.id === id);
+		if (test) this.project.notOpened = this.projectTests.openTest(test);
 	}
 
 	start(): void {
@@ -3567,9 +4094,40 @@ export class AppState {
 			this.syncs(this.modalTest);
 			this.syncs(this.modelFinder);
 			$effect(() => {
+				// the landing page is no package: a reload comes back to it
+				if (this.landing.page) return;
 				this.address(addressed);
 				addressed = true;
 			});
+			// a run that is live has the window, and one that ended is what a project is named for
+			let ran = false;
+			$effect(() => {
+				// undefined while the control service has not said: a connection that broke ends no run
+				const live = this.liveTest;
+				untrack(() => {
+					if (live) {
+						ran = true;
+						this.landing.leave();
+						this.project.askName = false;
+						if (this.project.form) this.project.closeForm();
+					} else if (live === null && ran) {
+						ran = false;
+						this.project.notOpened = null;
+						this.project.runEnded(false);
+					}
+				});
+			});
+			if (!this.config.popout) {
+				// what ends goes to the project, and what waited for the service goes once it is back
+				$effect(() => {
+					for (const store of Object.values(this.runs) as { isLive?: boolean; run?: { record?: { folder: string } | null } | null }[]) void [store.isLive, store.run?.record?.folder];
+					void [this.acquire.isController, this.acquire.session, this.project.summary, this.series.underWay, this.landing.page];
+					untrack(() => this.projectTests.see());
+				});
+				$effect(() => {
+					if (this.projectTests.due) untrack(() => void this.projectTests.settle());
+				});
+			}
 		});
 
 		this.acquire.watch();
@@ -3603,6 +4161,10 @@ export class AppState {
 		this.mimoMixedViews.watch();
 		this.mimoTwrViews.watch();
 		this.playbackViews.watch();
+		if (!this.config.popout) {
+			this.project.expect();
+			this.projectTests.watch();
+		}
 		this.analysis.connect();
 		if (this.config.control) this.control.connect();
 	}
@@ -3626,6 +4188,7 @@ export class AppState {
 
 	go(workspace: Workspace): void {
 		if (!canOpen(workspace, this.config.control)) workspace = ANALYSIS;
+		this.landing.leave();
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
 		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();
@@ -3665,6 +4228,7 @@ export class AppState {
 
 	/** The live run's screen, from anywhere in the shell (the top bar's run pill). */
 	showRun(): void {
+		this.runLog.alone = false;
 		this.tests.showRun();
 		this.go('acquire');
 	}
@@ -3679,33 +4243,13 @@ export class AppState {
 	}
 }
 
-const RAIL_KEY = 'hertzforge.rail.collapsed';
-
-function readSession(key: string): string | null {
-	try {
-		return typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(key);
-	} catch {
-		return null;
-	}
-}
-
-function writeSession(key: string, value: string | null): void {
-	try {
-		if (typeof sessionStorage === 'undefined') return;
-		if (value === null) sessionStorage.removeItem(key);
-		else sessionStorage.setItem(key, value);
-	} catch {
-		/* storage refused; the rail just does not stay minimized across reloads */
-	}
-}
-
 let instance: AppState | null = null;
 
 export function getApp(): AppState {
 	if (!instance) {
 		const config = readConfig(typeof location === 'undefined' ? '' : location.search);
 		// before any store reads its drafts or its control lease
-		if (config.embed && typeof window !== 'undefined') ownStorage('simulate.', ['sds.theme', UNITS_KEY]);
+		if (config.embed && typeof window !== 'undefined') ownStorage('simulate.', ['sds.theme', UNITS_KEY, PANES_KEY]);
 		instance = new AppState(config);
 	}
 	return instance;

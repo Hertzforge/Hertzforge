@@ -13,9 +13,8 @@
 	import { isMac } from '$lib/platform';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { HAND_CHOOSERS } from '$lib/app/stepByHand';
-	import ImportNotes from '$lib/project/ImportNotes.svelte';
-	import ImportQuestion from '$lib/project/ImportQuestion.svelte';
-	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer } from '$lib/app/specifyStages';
+	import Pane from '$lib/shell/pane/Pane.svelte';
+	import { asksNothing, bringsUp, broughtSaid, byKind, clears, comparisonLacks, didSaid, grouped, staleOf, whatOf, type Chosen, type Finding, type Step, type Accepted, type Answer, type SheetLine } from '$lib/app/specifyStages';
 	import { clockSaid, emptySaid, momentSaid, plainly, newestFirst, timeSaid, timesSaid } from '$lib/app/specifyForm';
 	import { MODULE_TITLES } from '$lib/acquire/setupFiles/setupFile';
 	import TestLinks from '$lib/project/TestLinks.svelte';
@@ -453,6 +452,25 @@
 		if (words) inSight(words);
 		words?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
 	}
+	// what the sheet lists is read where it is signed, again after each change of the project
+	$effect(() => {
+		if (atIssue && s.record && !s.settling) void s.readLines();
+	});
+	async function openLine(form: string) {
+		s.openLine(form);
+		await tick();
+		const open = reading?.querySelector<HTMLElement>('[data-testid="line-form"]');
+		if (open) inSight(open);
+		open?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+	}
+	async function closeLine() {
+		s.openLine(null);
+		await tick();
+		reading?.querySelector<HTMLElement>('[data-testid="line-add"]')?.focus({ preventScroll: true });
+	}
+	async function settleLine() {
+		if (await s.settleLine()) void closeLine();
+	}
 	async function closeWithdraw(i: number) {
 		s.startWithdraw(null);
 		await tick();
@@ -491,7 +509,7 @@
 	}
 
 	/** What the sources ticked are to the form: one form for every matrix ticked, where it reads matrices one by one. */
-	const legend = $derived(s.readsMatrices ? 'Matrices read, all by this one form' : 'Sources read');
+	const legend = $derived(s.readsMatrices && !s.readsHistories ? 'Matrices read, all by this one form' : 'Sources read');
 	/** The issued specification whose tests are listed. */
 	let testsOf = $state<string | null>(null);
 
@@ -502,7 +520,7 @@
 <svelte:window onkeydown={onKey} bind:innerHeight={tall} />
 
 {#snippet tag(source: LifeEvent['sources'][number])}
-	<span class="tag of-{source.class}" data-testid="source-class">{source.class.toUpperCase()}<svg width="35" height="6" aria-hidden="true"><line x1="0" x2="35" y1="3" y2="3" stroke-dasharray={CLASS_PATTERNS[source.class].dash.join(' ') || undefined} /></svg></span>
+	<span class="tag of-{source.class}" data-testid="source-class">{(source.tag ?? source.class).toUpperCase()}<svg width="35" height="6" aria-hidden="true"><line x1="0" x2="35" y1="3" y2="3" stroke-dasharray={CLASS_PATTERNS[source.class].dash.join(' ') || undefined} /></svg></span>
 	{#if source.label === 'SIM'}<span class="tag sim" data-testid="source-sim" title="Simulated data, not hardware">SIM</span>{:else if !source.label}<span class="unstated" data-testid="source-unstated" title="Whether it was measured or simulated is not stated">origin not stated</span>{/if}
 {/snippet}
 
@@ -643,6 +661,13 @@
 			{@const why = app.testFrom.whyNot(module)}
 			<p><button class="btn primary sm" data-testid="open-module" aria-disabled={!!why} onclick={() => app.testFrom.open(issued, module)}>Open {MODULE_TITLES[module]} With This</button> <span class="muted">{why ?? 'Its setup opens with this specification ready to take.'}</span></p>
 		{/if}
+		{#if testid === 'specify-result' && s.bandsShown}
+			<div data-testid="bands-shown">
+				<p><strong>Suggested Routes</strong>, each band in Hz</p>
+				<ul class="openlist">{#each s.bandsShown.split('\n') as line, i (i)}<li class="num">{line}</li>{/each}</ul>
+				<p><button class="btn sm" data-testid="take-bands" onclick={() => (s.takeBands(), void toForm('bands'))}>Use These Bands</button> <span class="muted">They go in the form, where each can be changed. Why each is suggested is in the table Suggested.</span></p>
+			</div>
+		{/if}
 		{#if testid === 'specify-result' && s.resultOld && !s.listOld}<p class="note" role="status" data-testid="result-old"><strong>The project has changed since this was run.</strong>{s.op && title.startsWith(s.op.title) ? (title === s.op.title ? ' Apply runs it again.' : ' Preview runs it again.') : ''}</p>{/if}
 		{#if testid === 'specify-result' && s.listOld}
 			<p class="note" role="status" data-testid="list-old">{#if s.listOld.asks && s.running}Listing again for the choices in the form now.{:else}<strong>For the values before your last change.</strong> <button class="btn sm" disabled={s.running} onclick={() => void runForm(true)}>Preview Again</button>{/if}</p>
@@ -694,11 +719,9 @@
 {/snippet}
 
 <div class="specify" data-testid="specify">
-	<aside class="col" aria-label="The environment">
-		<header class="colhead">
-			<h2 class="eyebrow">Environment</h2>
-			{#if s.environment}<span class="meta" data-testid="environment-count">{count(s.events.length, 'event')} · {count(sources, 'source')}</span>{/if}
-		</header>
+	<Pane id="environment" label="The environment" fixed>
+	<div class="col">
+			{#if s.environment}<span class="meta stands" data-testid="environment-count">{count(s.events.length, 'event')} · {count(sources, 'source')}</span>{/if}
 		{#if s.environment}
 			<div class="lifename">
 				<select class="field" aria-label="Environment" data-testid="environment-picker" title={s.environment.name} use:clipped={{ shown: s.environment.name, on: (is) => (environmentCut = is) }} value={s.environment.name} onchange={(e) => pickEnvironment(e.currentTarget)}>
@@ -709,10 +732,9 @@
 			</div>
 			{#if environmentCut}<p class="meta recordwhole" data-testid="environment-whole">{s.environment.name}</p>{/if}
 			{#if title}<p class="muted lifetitle" data-testid="environment-title">{title}</p>{/if}
+			{#if s.environment.rests_on}{@const on = s.environment.rests_on}<p class="muted lifetitle" data-testid="environment-rests">Rests on the environment {on.environment}, the component {on.component} and the map {on.map}</p>{/if}
 		{/if}
 		<div class="scroll events">
-			<ImportQuestion project={app.project} />
-			<ImportNotes project={app.project} />
 			{#if !app.project.summary}
 				<p class="muted">Waiting for the analysis service.</p>
 			{:else if !s.environment}
@@ -733,6 +755,7 @@
 							<span class="name">{source.object}</span>
 							{#if s.missing(source.object)}<span class="unstated" data-testid="source-missing" title="The event lists it, and no object of the project has this name">Not in the project</span>{/if}
 							{#if source.unit}<span class="meta" data-testid="source-unit" title="The article or vehicle it was measured on">Unit {source.unit}</span>{/if}
+							{#if source.reached}<span class="meta reached" data-testid="source-reached" title="It was not measured here: a map gave it, by this route in each band">{sentence(source.reached)}</span>{/if}
 						</button>
 						{#if s.canSetOrigin(source.object)}<button class="link setorigin" data-testid="set-origin" aria-label="{source.label ? 'Edit' : 'State'} the origin of {source.object}" title="It does not say itself whether it was measured or simulated" onclick={() => (s.setOrigin(event.name, source.object), void toForm())}>{source.label ? 'Edit Origin' : 'State Origin'}</button>{/if}
 					{/each}
@@ -748,19 +771,18 @@
 				<button class="btn sm" data-testid="new-environment" disabled={!app.project.summary} onclick={() => openForm('project.new_environment', 'name')}>Create Environment</button>
 			{/if}
 		</footer>
-	</aside>
+	</div>
+	</Pane>
 
-	<aside class="col derivation" aria-label="The derivation">
-		<header class="colhead">
-			<h2 class="eyebrow">Derivation</h2>
+	<Pane id="derivation" label="The derivation" fixed>
+	<div class="col derivation">
 			{#if s.records.length > 1}
 				<select class="field sm records" aria-label="Derivation" data-testid="record-picker" title={recordShown} use:clipped={{ shown: recordShown, on: (is) => (recordCut = is) }} value={s.record?.name} onchange={(e) => s.pickRecord(e.currentTarget.value)}>
 					{#each s.records as record (record.name)}<option value={record.name}>{record.name === s.record?.name ? recordShown : `${record.name}, ${s.recordSaid(record.name) ?? 'open'}`}</option>{/each}
 				</select>
 			{:else if s.event}
-				<span class="meta" data-testid="record-shown">{s.record ? recordShown : `${s.event.name}, not started`}</span>
+				<span class="meta stands" data-testid="record-shown">{s.record ? recordShown : `${s.event.name}, not started`}</span>
 			{/if}
-		</header>
 		{#if recordCut && s.records.length > 1}<p class="meta recordwhole" data-testid="record-whole">{recordShown}</p>{/if}
 		{#if !low}{@render stagesOf()}{/if}
 		<div class="scroll" bind:this={form}>
@@ -840,7 +862,7 @@
 								<legend>{legend}</legend>
 								{#if s.combinesEvents && s.pickedByApp}<p class="muted">The events named below are combined, each with its own matrices, and these are not read. Tick or clear one to read it as well.</p>{:else if s.pickedByApp}<p class="muted" data-testid="reads-default"><strong>DEFAULT.</strong> Picked by the app and not by you.</p>{/if}
 								{#each s.readable as source, i (i)}
-									<label><input type="checkbox" aria-label="Read {source.object}, {source.class}" checked={s.picked.includes(source.object)} onchange={() => s.togglePicked(source.object)} /> <span class="name">{source.object} {@render tag(source)}</span></label>
+									<label><input type="checkbox" aria-label="Read {source.object}, {source.tag ?? source.class}" checked={s.picked.includes(source.object)} onchange={() => s.togglePicked(source.object)} /> <span class="name">{source.object} {@render tag(source)}</span></label>
 								{:else}
 									<p class="muted">{s.settling && !s.running ? 'Reading what the last step made.' : s.readsMatrices ? 'The event has no matrix yet. Reduce Data makes one, with Cross-spectral matrix chosen as its spectrum.' : 'The event has no source this reads.'}</p>
 								{/each}
@@ -945,7 +967,8 @@
 				{#if s.canSuggest}<button class="btn ghost" data-testid="specify-suggest" disabled={s.reading} aria-disabled={s.suggesting} title="Work out the values the data suggests, to use or not" onclick={(e) => { if (s.suggesting) return; if (!s.running) begin(e); void s.suggest(); }}>{s.suggesting ? 'Suggesting' : 'Suggest'}</button>{/if}
 			</footer>
 		{/if}
-	</aside>
+	</div>
+	</Pane>
 
 	<main class="reading" aria-label="The reading" tabindex="-1" bind:this={reading}>
 		<p class="said" aria-live="polite" data-testid="said">{said}</p>
@@ -1067,6 +1090,57 @@
 			</section></PaneGuard>
 		{/if}
 
+		{#if atIssue && (s.sheetLines || s.linesError)}
+			{@const lines = s.sheetLines ?? []}
+			{@const found = lines.filter((each) => !each.addedBy)}
+			{@const added = lines.filter((each) => each.addedBy)}
+			{@const known = lines.filter((each) => each.known).length}
+			<PaneGuard of={s.sheetLines}><section class="panel" data-testid="sheet-lines">
+				<header>
+					<h3>Assumptions and Known Differences</h3>
+					<span class="meta">{count(lines.length - known, 'assumption')}, {count(known, 'known difference')}</span>
+				</header>
+				<p class="muted">{s.openRecord ? 'The sheet will list these, and the signature covers them.' : 'The sheet lists these, and the signature covers them.'}</p>
+				{#if s.linesError}<p class="error" role="alert">The list could not be read: {sentence(s.linesError)}</p>{/if}
+				{#snippet entry(each: SheetLine)}
+					<li class="finding"><span class="chip">{each.known ? 'Known difference' : 'Assumption'}</span> {words(each.says)}
+						{#if each.records}<span class="meta">Of {count(Number(each.records), 'record')}.</span>{/if}
+						{#if each.addedBy}<p>Added by {each.addedBy.startsWith('Agent ') ? `an agent, ${each.addedBy.slice(6)}` : each.addedBy}, {each.at}.</p>{/if}
+						{#if s.canAddLine && each.number}
+							{#if s.lineForm === each.number}{@render form()}
+							{:else}<div class="acts"><button class="btn sm" data-testid="line-take-back" aria-label="Take back the line: {words(each.says)}" title="The line leaves the list, and the record keeps both acts" disabled={s.settling} onclick={() => void openLine(each.number)}>Take Back</button></div>{/if}
+						{/if}
+					</li>
+				{/snippet}
+				{#snippet form()}
+					{@const adds = s.lineForm === 'add'}
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<form class="accept" data-testid="line-form" aria-label={adds ? 'Add a line to the list' : 'Take back this line'} onsubmit={(e) => (e.preventDefault(), void settleLine())} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), void closeLine())}>
+						{#if adds}
+							<label>Line, one sentence<textarea class="field" rows="2" data-testid="line-says" bind:value={s.lineSays}></textarea></label>
+							<fieldset class="reads whose">
+								<legend>It is</legend>
+								<label class="tickrow"><input type="radio" name="line-kind" checked={!s.lineKnown} onchange={() => (s.lineKnown = false)} /> An assumption</label>
+								<label class="tickrow"><input type="radio" name="line-kind" data-testid="line-known" checked={s.lineKnown} onchange={() => (s.lineKnown = true)} /> A known difference</label>
+							</fieldset>
+						{/if}
+						<label>{adds ? 'Added by' : 'Taken back by'}<input class="field" autocomplete="off" data-testid="line-by" bind:value={s.by} /></label>
+						{#if s.notDone}<p class="error" role="alert">{sentence(s.notDone)}</p>{/if}
+						<div class="acts"><button class="btn primary sm" type="submit" data-testid="line-settle" disabled={s.settling}>{adds ? 'Add It' : 'Take It Back'}</button><button class="btn ghost sm" type="button" onclick={() => void closeLine()}>Cancel</button></div>
+					</form>
+				{/snippet}
+				{#if found.length}
+					<details class="findings" data-testid="lines-found" open={found.length <= 6}>
+						<summary>{count(found.length, 'line')} the findings say</summary>
+						<ul class="findings">{#each found as each, i (i)}{@render entry(each)}{/each}</ul>
+					</details>
+				{/if}
+				{#if added.length}<h4>Added by Hand</h4><ul class="findings" data-testid="lines-added">{#each added as each, i (i)}{@render entry(each)}{/each}</ul>{/if}
+				{#if !lines.length && !s.linesError}<p class="muted">The list is empty.</p>{/if}
+				{#if s.canAddLine}{#if s.lineForm === 'add'}<div class="findings">{@render form()}</div>{:else}<div class="acts"><button class="btn sm" data-testid="line-add" disabled={s.settling} onclick={() => void openLine('add')}>Add a Line</button></div>{/if}{/if}
+			</section></PaneGuard>
+		{/if}
+
 		{#if s.superseded.length}
 			<section class="panel" data-testid="superseded">
 				<details>
@@ -1174,28 +1248,18 @@
 
 <style>
 	.specify {
-		display: grid;
-		/* the form takes more of a wide window: at 1920 it is half as wide again as at 1100 */
-		grid-template-columns: clamp(232px, 19vw, 316px) clamp(288px, 26vw, 480px) minmax(0, 1fr);
+		display: flex;
 		height: 100%;
 		min-height: 0;
 	}
 
 	.col {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		background: var(--bg-1);
-		border-right: 1px solid var(--line-1);
 		font-size: var(--text-sm);
-	}
-	.colhead {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--sp-2);
-		padding: var(--sp-3) var(--sp-4) var(--sp-2);
 	}
 	.meta {
 		color: var(--text-3);
@@ -1206,9 +1270,14 @@
 		margin: 0;
 		padding: 0 var(--sp-4) var(--sp-2);
 	}
+	/* what the pane is about now, under its name */
+	.stands {
+		padding: 0 var(--sp-4) var(--sp-2);
+	}
 	.records {
 		width: auto;
 		min-width: 0;
+		margin: 0 var(--sp-4) var(--sp-2);
 	}
 	.understood {
 		flex: 0 1 auto;
@@ -1912,15 +1981,9 @@
 		.colfoot {
 			padding-block: 6px;
 		}
-		.colhead {
-			padding-block: var(--sp-2) 4px;
-		}
 	}
 
-	@media (max-width: 1240px) {
-		.specify {
-			grid-template-columns: 232px 300px minmax(0, 1fr);
-		}
+	@container workspace (max-width: 1156px) {
 		/* Preview, Apply and Suggest on one line */
 		.keys {
 			display: none;

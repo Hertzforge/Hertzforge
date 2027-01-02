@@ -1,19 +1,22 @@
 <script lang="ts">
 	/**
-	 * The study host every analysis module shares: the project tree, the action table beside it, and
-	 * what the selection shows. A module (`only`) differs in which verbs the table offers. An act's
+	 * The study host every analysis module shares: the action table beside the project, and what the
+	 * selection shows. A module (`only`) differs in which verbs the table offers. An act's
 	 * result joins the tree; a reading takes the view until its default row is clicked.
 	 */
-	import { tick, type Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { paneKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
 	import ArticleModelPage from '$lib/model/ArticleModelPage.svelte';
 	import { ArticleModelStore } from '$lib/model/articleModelStore.svelte';
-	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import { textSaid } from '$lib/project/runNames';
 	import ActionTable from './ActionTable.svelte';
-	import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
+	import { clickDraws, columnShare, dragDivider, foldsBeside, lonePlot, PANE_MIN, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
+	import FoldCard from '$lib/shell/pane/FoldCard.svelte';
+	import Pane from '$lib/shell/pane/Pane.svelte';
+	import { edge } from '$lib/shell/pane/edge';
+	import { panes } from '$lib/shell/pane/panes.svelte';
 	import SpecMatrix from '$lib/viz/SpecMatrix.svelte';
 	import { withoutTwice } from '$lib/viz/pairs';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
@@ -35,7 +38,7 @@
 		app: AppState;
 		/** The module shown: its operations, and those every module offers. */
 		only: Workspace;
-		/** Shown in place of the action table and the reading, beside the tree: the fitting screen. */
+		/** Shown in place of the action table and the reading: the fitting screen. */
 		replacing?: Snippet;
 	}
 	let { app, only, replacing }: Props = $props();
@@ -55,90 +58,18 @@
 		return [...new Set(app.project.selection.objects.map((name) => kinds.get(name) ?? 'object'))].sort().join('+');
 	});
 
-	// the action column's width, dragged by its edge and remembered; put away, it waits in the frame's header
-	const TABLE_KEY = 'hertzforge.actionTable';
-	const TABLE_WIDTH = 320;
-	function remembered(): { width: number; away: boolean } {
-		try {
-			return { width: TABLE_WIDTH, away: false, ...JSON.parse(localStorage.getItem(TABLE_KEY) ?? '{}') };
-		} catch {
-			return { width: TABLE_WIDTH, away: false };
-		}
-	}
-	// the project tree, put away by its close button as the action table is, and remembered
-	const TREE_KEY = 'hertzforge.projectTree';
-	let treeAway = $state((() => {
-		try {
-			return JSON.parse(localStorage.getItem(TREE_KEY) ?? '{}').away === true;
-		} catch {
-			return false;
-		}
-	})());
-	function keepTree(away: boolean) {
-		treeAway = away;
-		try {
-			localStorage.setItem(TREE_KEY, JSON.stringify({ away }));
-		} catch {
-			// kept for this session only
-		}
-	}
-	let tableWidth = $state(remembered().width);
-	let tableAway = $state(remembered().away);
-	function keepTable() {
-		try {
-			localStorage.setItem(TABLE_KEY, JSON.stringify({ width: tableWidth, away: tableAway }));
-		} catch {
-			// kept for this session only
-		}
-	}
 	/**
-	 * An article model's page is read across, so on a narrow screen it starts with the tree and the
-	 * action table folded to their buttons. That fold is this page's own: what a person put away or
-	 * left open elsewhere is neither changed nor written over.
+	 * An article model's page is read across, so on a narrow screen the project and the action table
+	 * fold for as long as it is on show; what a person folded or left open elsewhere comes back after.
 	 */
 	let screenWidth = $state(typeof window === 'undefined' ? Infinity : window.innerWidth);
 	const folds = $derived(foldsBeside(screenWidth, articleModel !== null && !replacing));
-	let unfolded = $state({ tree: false, table: false });
 	$effect(() => {
-		// each time it comes into force, both start folded again
-		if (!folds) unfolded = { tree: false, table: false };
+		const on = folds;
+		const tuck = (now: boolean) => untrack(() => (['project', 'actions'] as const).forEach((id) => panes.tuck(id, 'article', now)));
+		tuck(on);
+		return () => tuck(false);
 	});
-	const treeShut = $derived(folds ? !unfolded.tree : treeAway);
-	const tableShut = $derived(folds ? !unfolded.table : tableAway);
-	/** Fold or open the tree, and put the focus on what stands in its place. */
-	async function foldTree(away: boolean) {
-		if (folds) unfolded.tree = !away;
-		else keepTree(away);
-		await follows(away ? 'project-tree-back' : 'project-tree-away');
-	}
-	async function foldTable(away: boolean) {
-		if (folds) unfolded.table = !away;
-		else {
-			tableAway = away;
-			keepTable();
-		}
-		await follows(away ? 'action-table-back' : 'action-table-away');
-	}
-	async function follows(testid: string) {
-		await tick();
-		document.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
-	}
-	function dragEdge(e: PointerEvent) {
-		e.preventDefault();
-		const start = e.clientX;
-		// from where it is drawn: a narrow window draws the default width narrower
-		const from = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? tableWidth;
-		const move = (m: PointerEvent) => {
-			tableWidth = Math.min(900, Math.max(160, from + m.clientX - start));
-		};
-		const up = () => {
-			window.removeEventListener('pointermove', move);
-			window.removeEventListener('pointerup', up);
-			keepTable();
-		};
-		window.addEventListener('pointermove', move);
-		window.addEventListener('pointerup', up);
-	}
 
 	// the panes under a 3-D view placed across the top are sized by dragging the dividers between
 	// them: a weight per pane, by its key, and the main column's share of the width, remembered
@@ -159,46 +90,49 @@
 			// kept for this session only
 		}
 	}
-	function follow(e: PointerEvent, move: (m: PointerEvent) => void) {
-		e.preventDefault();
-		const up = () => {
-			window.removeEventListener('pointermove', move);
-			window.removeEventListener('pointerup', up);
+	/** The divider under a pane: it and the pane below trade height, from what they had as it was taken. */
+	let traded: { keys: string[]; heights: number[]; grows: number[]; i: number } | null = null;
+	const paneEdge = {
+		across: false,
+		forward: true,
+		from: (node: HTMLElement) => {
+			const above = node.previousElementSibling as HTMLElement;
+			const open = [...above.parentElement!.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].filter((p) => parseFloat(getComputedStyle(p).flexGrow) > 0 && p.querySelector('.pbody'));
+			const heights = open.map((p) => p.getBoundingClientRect().height);
+			traded = { keys: open.map((p) => p.dataset.pane!), heights, grows: open.map((p) => parseFloat(getComputedStyle(p).flexGrow)), i: open.indexOf(above) };
+			return heights[traded.i];
+		},
+		to: (height: number) => {
+			const t = traded;
+			if (!t) return;
+			const sized = dragDivider(t.heights, t.grows, t.i, height - t.heights[t.i]);
+			paneGrow = { ...paneGrow, ...Object.fromEntries(t.keys.map((key, k) => [key, sized[k]])) };
+		},
+		done: keepSizes,
+		value: (node: HTMLElement) => node.previousElementSibling!.getBoundingClientRect().height,
+		/** The panes of its column are back at their default sizes. */
+		reset: (node: HTMLElement) => {
+			const keys = new Set([...node.parentElement!.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].map((p) => p.dataset.pane!));
+			paneGrow = Object.fromEntries(Object.entries(paneGrow).filter(([k]) => !keys.has(k)));
 			keepSizes();
-		};
-		window.addEventListener('pointermove', move);
-		window.addEventListener('pointerup', up);
-	}
-	/** Drag the divider under a pane: it and the pane below trade height. */
-	function dragPanes(e: PointerEvent) {
-		const above = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement;
-		const panes = [...above.parentElement!.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].filter((p) => parseFloat(getComputedStyle(p).flexGrow) > 0 && p.querySelector('.pbody'));
-		const heights = panes.map((p) => p.getBoundingClientRect().height);
-		const grows = panes.map((p) => parseFloat(getComputedStyle(p).flexGrow));
-		const i = panes.indexOf(above);
-		const start = e.clientY;
-		follow(e, (m) => {
-			const sized = dragDivider(heights, grows, i, m.clientY - start);
-			paneGrow = { ...paneGrow, ...Object.fromEntries(panes.map((p, k) => [p.dataset.pane!, sized[k]])) };
-		});
-	}
-	/** Drag the divider between the columns. */
-	function dragColumns(e: PointerEvent) {
-		const frame = (e.currentTarget as HTMLElement).closest('.svviews') as HTMLElement;
-		const box = frame.getBoundingClientRect();
-		follow(e, (m) => (mainShare = columnShare(m.clientX, box.left, box.width)));
-	}
-	/** A double click on a divider puts its panes back at their default sizes. */
-	function resetPanes(e: MouseEvent) {
-		const column = (e.currentTarget as HTMLElement).parentElement!;
-		const keys = new Set([...column.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].map((p) => p.dataset.pane!));
-		paneGrow = Object.fromEntries(Object.entries(paneGrow).filter(([k]) => !keys.has(k)));
-		keepSizes();
-	}
-	function resetColumns() {
-		mainShare = null;
-		keepSizes();
-	}
+		}
+	};
+	/** The divider between the columns: the main column's width, kept as its share. */
+	let frameWidth = 1;
+	const columnEdge = {
+		across: true,
+		forward: true,
+		from: (node: HTMLElement) => {
+			frameWidth = node.closest('.svviews')!.getBoundingClientRect().width;
+			return node.parentElement!.getBoundingClientRect().width;
+		},
+		to: (width: number) => (mainShare = columnShare(width, 0, frameWidth)),
+		done: keepSizes,
+		reset: () => {
+			mainShare = null;
+			keepSizes();
+		}
+	};
 	/**
 	 * Whether a divider goes under a pane: it is open, and so is a pane below it in its column, past
 	 * any folded to their titles; neither is a summary, which keeps its own height.
@@ -229,44 +163,15 @@
 
 <svelte:window onkeydown={onKey} bind:innerWidth={screenWidth} />
 
-<div class="analyze" style="--table-width: {replacing || tableShut || !a.onProject ? '0px' : tableWidth === TABLE_WIDTH ? `min(${TABLE_WIDTH}px, 23vw)` : `${tableWidth}px`}; --tree-width: {treeShut ? '0px' : 'min(316px, 25vw)'}">
-	<aside class="side" class:away={treeShut} aria-label="The project">
-		<ProjectPanel {app} onaway={() => foldTree(true)} />
-		{#if !app.catalog}
-			<section class="block">
-				<h2 class="eyebrow">Analysis</h2>
-				<p class="muted">
-					{#if app.catalogError}{app.catalogError}{:else if app.analysis.isOpen}Loading the catalog.{:else}Waiting for the analysis service at <span class="mono">{app.analysis.url}</span>.{/if}
-				</p>
-			</section>
-		{/if}
-	</aside>
-
+<div class="analyze">
 	{#if replacing}
 		<main class="shown replacing">{@render replacing()}</main>
 	{:else}
-	{#if a.onProject && !tableShut}
-		<aside class="actions" aria-label="What the selection can do">
-			<div class="tablehead">
-				<h2 class="eyebrow">Actions</h2>
-				<button class="btn ghost icon sm" data-testid="action-table-away" aria-label="Put the action table away" title="Put the action table away" onclick={() => foldTable(true)}><Icon name="close" size={12} /></button>
-			</div>
-			<ActionTable {app} {only} />
-			<div class="edge" role="separator" aria-orientation="vertical" aria-label="Width of the action table" data-testid="action-table-edge" onpointerdown={dragEdge}></div>
-		</aside>
+	{#if a.onProject}
+		<Pane id="actions" label="What the selection can do" fixed><ActionTable {app} {only} /></Pane>
 	{/if}
 
 	<main class="shown" aria-label="What the selection shows">
-		{#if treeShut || (a.onProject && tableShut)}
-			<div class="chips">
-				{#if treeShut}
-					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => foldTree(false)}><Icon name="chevron" size={12} /> Project</button>
-				{/if}
-				{#if a.onProject && tableShut}
-					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => foldTable(false)}><Icon name="chevron" size={12} /> Actions</button>
-				{/if}
-			</div>
-		{/if}
 		{#if a.reading}
 			{@const readViews = shownForms(withoutTwice(a.reading.views), a.prefs.flat)}
 			{@const top = topColumns(readViews)}
@@ -302,16 +207,16 @@
 									{@const folded = a.folded.includes(paneKey(v))}
 									<div class="view pane {v.view}" class:sized={paneGrow[paneKey(v)] !== undefined} style:--grow={paneGrow[paneKey(v)]} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 										<header class="phead">
-											<h4>{textSaid(v.title)}</h4>
-											<button class="btn ghost sm" aria-expanded={!folded} data-testid="fold-{paneKey(v)}" title={folded ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{folded ? 'Show' : 'Hide'}</button>
+											<FoldCard level={4} title={textSaid(v.title)} open={!folded} testid="fold-{paneKey(v)}" ontoggle={() => a.toggleFolded(paneKey(v))} />
 										</header>
 										{#if !folded}<div class="pbody">{@render readView(v, i, true)}</div>{/if}
 									</div>
 									{#if divides(v, column.slice(k + 1).map((j) => readViews[j]), (w) => a.folded.includes(paneKey(w)))}
-										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(v.title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+										<!-- svelte-ignore a11y_no_noninteractive_tabindex (a divider: the arrow keys move it) -->
+										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(v.title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" tabindex="0" aria-valuemin={PANE_MIN} aria-valuenow={PANE_MIN} use:edge={paneEdge}></div>
 									{/if}
 								{/each}
-								{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
+								{#if c === 0}<!-- svelte-ignore a11y_no_noninteractive_tabindex (a divider: the arrow keys move it) --><div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" tabindex="0" aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round((mainShare ?? 0.6) * 100)} use:edge={columnEdge}></div>{/if}
 							</div>
 						{/each}
 					</div>
@@ -420,9 +325,10 @@
 							{#if headed && offers}
 								<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
 								<header class="phead">
-									<h4>{textSaid(v.title)}</h4>
 									{#if folds(v)}
-										<button class="btn ghost sm" aria-expanded={!isFolded(v)} data-testid="fold-{paneKey(v)}" title={isFolded(v) ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{isFolded(v) ? 'Show' : 'Hide'}</button>
+										<FoldCard level={4} title={textSaid(v.title)} open={!isFolded(v)} testid="fold-{paneKey(v)}" ontoggle={() => a.toggleFolded(paneKey(v))} />
+									{:else}
+										<h4>{textSaid(v.title)}</h4>
 									{/if}
 									{#if v.view === 'shape3d'}
 										{#if offers.arrows}
@@ -510,10 +416,11 @@
 									{#each column as i, k (i)}
 										{@render pane(views[i], i)}
 										{#if divides(views[i], column.slice(k + 1).map((j) => views[j]), isFolded)}
-											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(views[i].title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+											<!-- svelte-ignore a11y_no_noninteractive_tabindex (a divider: the arrow keys move it) -->
+											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {textSaid(views[i].title)}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" tabindex="0" aria-valuemin={PANE_MIN} aria-valuenow={PANE_MIN} use:edge={paneEdge}></div>
 										{/if}
 									{/each}
-									{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
+									{#if c === 0}<!-- svelte-ignore a11y_no_noninteractive_tabindex (a divider: the arrow keys move it) --><div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" tabindex="0" aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round((mainShare ?? 0.6) * 100)} use:edge={columnEdge}></div>{/if}
 								</div>
 							{/each}
 						</div>
@@ -521,7 +428,7 @@
 					<div class="svviews panes" class:several={views.length > 1} class:folded={beside.length > 0 && views.some((v) => v.view === 'shape3d') && beside.every(isFolded)}
 						style:--rows={Math.max(1, beside.length)}
 						style:--rows-wide={beside.length ? beside.map((v) => (v.view === 'table' || isFolded(v) ? 'auto' : 'minmax(0, 1fr)')).join(' ') : 'minmax(0, 1fr)'}
-						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : v.view === 'reading' ? 'fit-content(360px)' : 'minmax(360px, 1fr)')).join(' ')}>
+						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : v.view === 'reading' ? (views.some((o) => o.view === 'table') && !views.some((o) => o.view === 'shape3d') ? 'max-content' : 'fit-content(360px)') : 'minmax(360px, 1fr)')).join(' ')}>
 						{#each views as v, i (i)}{@render pane(v, i)}{/each}
 					</div>
 					{/if}
@@ -553,78 +460,10 @@
 		padding: var(--sp-3);
 		overflow: auto;
 	}
-	.actions {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		min-height: 0;
-		min-width: 0;
-		border-right: 1px solid var(--line-1);
-	}
-	.tablehead {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: var(--sp-2) var(--sp-3);
-		background: var(--bg-1);
-		border-bottom: 1px solid var(--line-1);
-	}
-	.edge {
-		position: absolute;
-		top: 0;
-		right: -3px;
-		bottom: 0;
-		z-index: 3;
-		width: 6px;
-		cursor: col-resize;
-	}
-	.edge:hover {
-		background: var(--blue-line);
-	}
-	.chips {
-		position: sticky;
-		top: 0;
-		z-index: 4;
-		align-self: flex-start;
-		display: flex;
-		gap: var(--sp-2);
-		margin-bottom: var(--sp-2);
-	}
-	/* the page scrolls under them */
-	.chips .chip {
-		background: var(--bg-1);
-	}
 	.analyze {
-		display: grid;
-		grid-template-columns: var(--tree-width) var(--table-width) minmax(0, 1fr);
+		display: flex;
 		height: 100%;
 		min-height: 0;
-	}
-
-	/* put away, the tree keeps its place in the grid and its state (a picked record, an open
-	   grid) and takes no room */
-	.side.away {
-		visibility: hidden;
-		overflow: hidden;
-	}
-
-	.side {
-		display: flex;
-		flex-direction: column;
-		gap: 0;
-		min-height: 0;
-		overflow-y: auto;
-		background: var(--bg-1);
-		border-right: 1px solid var(--line-1);
-	}
-
-	.block {
-		padding: var(--sp-4);
-		border-bottom: 1px solid var(--line-1);
-	}
-
-	.block h2.eyebrow {
-		margin-bottom: var(--sp-2);
 	}
 
 	.muted {
@@ -648,9 +487,8 @@
 	}
 
 	.shown {
-		/* its own column with the table put away too, when nothing sits in the table's */
-		grid-column: 3;
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		min-height: 0;
 		min-width: 0;
@@ -947,7 +785,9 @@
 		display: none;
 	}
 
+	.divider:focus-visible::before,
 	.divider:hover::before,
+	.coledge:focus-visible,
 	.coledge:hover {
 		background: var(--blue-line);
 	}
@@ -1056,6 +896,10 @@
 		gap: var(--sp-2);
 		padding: var(--sp-2) var(--sp-3);
 		border-bottom: 1px solid var(--line-1);
+	}
+
+	.phead :global(.foldhead) {
+		margin: calc(-1 * var(--sp-1)) 0 calc(-1 * var(--sp-1)) calc(-1 * var(--sp-2));
 	}
 
 	.phead h4 {

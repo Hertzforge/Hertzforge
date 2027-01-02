@@ -77,8 +77,8 @@ class RunDeleteRefused(Exception):
 
 @dataclass(frozen=True)
 class RunDelete:
-    """What deleting a run removes: the run folder, and the project file
-    it was converted to, which lies inside it."""
+    """What deleting a run removes: the run folder, and the project files
+    it was converted to, which lie inside it."""
 
     #: the run folder, by its real path
     folder: str
@@ -89,6 +89,11 @@ class RunDelete:
     #: whether its `run.json` says the run ended cleanly (`complete: true`);
     #: false only when the caller established the run is not live
     complete: bool = True
+    #: every project file the run was converted to (`<run name>.hforge`,
+    #: `<run name> (2).hforge` and on), in the order they were made
+    project_files: tuple[str, ...] = ()
+    #: those of them that may hold work a person saved
+    saved: tuple[str, ...] = ()
 
 
 def _is_link(path: str) -> bool:
@@ -149,7 +154,7 @@ def plan_delete(folder: str | os.PathLike, root: str | os.PathLike | None = None
     Returns
     -------
     RunDelete
-        The folder and its project file.
+        The folder and its project files, with which may hold saved work.
 
     Raises
     ------
@@ -164,6 +169,8 @@ def plan_delete(folder: str | os.PathLike, root: str | os.PathLike | None = None
         (the run is still going, or did not end cleanly) and `not_live` is
         not true; `open` when a file inside it is open.
     """
+    from .run_convert import may_hold_work
+
     named = os.path.abspath(os.path.expanduser(os.fspath(folder)))
     if os.path.basename(named) == run_folder.MANIFEST and not os.path.isdir(named):
         named = os.path.dirname(named)
@@ -227,13 +234,15 @@ def plan_delete(folder: str | os.PathLike, root: str | os.PathLike | None = None
                 'open', f'{os.path.realpath(os.fspath(path))} is open; open another project '
                 'first, then delete the run')
     project_file = os.path.join(here, os.path.basename(here) + '.hforge')
-    return RunDelete(here, project_file, os.path.isfile(project_file), complete)
+    files = tuple(reversed(run_folder.project_files(here)))
+    return RunDelete(here, project_file, os.path.isfile(project_file), complete, files,
+                     tuple(path for path in files if may_hold_work(path)))
 
 
 def delete_run(folder: str | os.PathLike, root: str | os.PathLike | None = None,
                open_files: Iterable[str | os.PathLike] = (),
                not_live: bool = False) -> RunDelete:
-    """Delete the run in `folder`: its folder, and the project file it was
+    """Delete the run in `folder`: its folder, and the project files it was
     converted to inside it, after the checks of `plan_delete`.
 
     Parameters

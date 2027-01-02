@@ -34,7 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { freePort, screenshots, waitFor } from './harness.mjs';
+import { freePort, openPane, screenshots, waitFor } from './harness.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -291,6 +291,7 @@ try {
 		await addPart(a, 'tones', 1, { name: 'Rotor', kind: 'sweep', lo: 400, hi: 600, rate: 1, amp: 0.3 });
 		await checkedClean(a);
 	}
+	await openPane(a, 'summary');
 	check('the summary says sine-on-random', /Sine on random/.test(await text(a, 'mixed-summary-kind')));
 	check("the service's derived values: each part's mean square and motion", (await a.locator('[data-testid="mixed-summary-parts"] tr[data-part]').count()) === 3, await text(a, 'mixed-summary-parts'));
 	await shot(a, 'setup_sine_on_random');
@@ -308,6 +309,7 @@ try {
 	await addPart(a, 'bands', 0, { name: 'Gear mesh', freq: 250, level: 5e-4, width: 20 });
 	await addPart(a, 'bands', 1, { name: 'Rotor band', kind: 'sweep', law: 'linear', lo: 1300, hi: 1600, rate: 5, level: 5e-4, widthby: 'share', width: 0.05 });
 	await checkedClean(a);
+	await openPane(a, 'summary');
 	check('the summary says random-on-random', /Random on random/.test(await text(a, 'mixed-summary-kind')));
 	await runFromSetup(a);
 	await showPage(a, 'Narrowbands');
@@ -327,6 +329,7 @@ try {
 	await section(a, 'schedule');
 	await tid(a, 'schedule-manual').click();
 	await checkedClean(a);
+	await openPane(a, 'summary');
 	check('the summary says both', /Sine and random on random/.test(await text(a, 'mixed-summary-kind')));
 	// The small followers: Rotor 2nd judged over several seconds, Rotor 3rd against widened tolerances.
 	const judging = await text(a, 'mixed-summary-judging');

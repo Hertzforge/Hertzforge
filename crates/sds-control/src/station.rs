@@ -15,6 +15,7 @@ use crate::sim_plant::PlantFile;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
+use hertzforge_station::lock::{LockError, LockGuard};
 use hertzforge_station::{
     BackendKind, Dt9837Selection, LanxiAnswer, LanxiSelection, LanxiSwitch, LanxiSync, NiSelection,
     SimPlant, SimPlantSpec, SimTwrStructure, StationBackend, StationBuildError, StationSpec,
@@ -22,10 +23,25 @@ use hertzforge_station::{
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Inputs and outputs the simulator offers.
 pub const SIM_INPUTS: u32 = 8;
 pub const SIM_OUTPUTS: u32 = 1;
+
+/// The rates offered on a station that takes any in its span.
+const USUAL_RATES_HZ: [f64; 8] = [
+    1_024.0, 2_048.0, 4_096.0, 8_192.0, 12_800.0, 16_384.0, 25_600.0, 51_200.0,
+];
+/// The highest rate a DT9837A runs its input and its output at.
+const DT9837_TOP_RATE_HZ: f64 = 52_734.0;
+/// The NI 9234 samples at 51.2 kHz over a whole number and at nothing between: a rate asked
+/// of one is moved up to the next it has, 8192 Hz to 8533.33 Hz.
+const NI_9234: &str = "9234";
+const NI_9234_TOP_RATE_HZ: f64 = 51_200.0;
+const NI_9234_DIVISORS: [f64; 12] = [
+    25.0, 20.0, 16.0, 12.0, 10.0, 8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0,
+];
 
 /// The simulator's plant: two resonances, `(f_n, Q)`, on one shared sample clock. The
 /// plant the controller's Random acceptance gates were validated against.
@@ -59,6 +75,11 @@ pub trait NiScanner: Send + Sync {
                 }),
             })
             .collect()
+    }
+
+    /// Who hears what a station built from these scans waits on while it arms.
+    fn arming_watch(&self) -> Option<crate::arming::ArmingWatch> {
+        None
     }
 }
 
@@ -111,8 +132,8 @@ pub enum Selection {
     Ni {
         devices: Vec<String>,
     },
-    /// One DT9837A, and whether the operator acknowledged that a physical card is
-    /// an experimental station (`acknowledge_experimental` at select).
+    /// One DT9837A, and whether the operator acknowledged an experimental station
+    /// (`acknowledge_experimental` at select).
     Dt9837 {
         device: String,
         acknowledged: bool,
@@ -602,8 +623,7 @@ impl Stations {
         Ok(())
     }
 
-    /// Select a DT9837A, checked against `scan` (fresh) and the hardware lock. A
-    /// physical card is experimental and needs `acknowledged`; the emulator does not.
+    /// Select a DT9837A, checked against `scan` (fresh) and the hardware lock.
     pub fn select_dt9837(
         &mut self,
         device: String,
@@ -789,8 +809,7 @@ impl Stations {
         let mut m = Map::new();
         m.insert("kind".into(), Value::from("dt9837"));
         m.insert("title".into(), Value::from("DT9837A"));
-        // The kind's physical class is experimental; each device says whether it is.
-        m.insert("experimental".into(), Value::from(true));
+        m.insert("experimental".into(), Value::from(false));
         match &self.last_dt9837 {
             None => {
                 m.insert("available".into(), Value::from(false));
@@ -910,8 +929,62 @@ impl Stations {
         Value::Object(m)
     }
 
+    /// The rates to offer for the selected station, ascending, in Hz: what a setup's
+    /// sample rate is chosen from. The one place that says so. A station still takes a
+    /// rate that is not here, and runs at the nearest it can.
+    pub fn sample_rates_hz(&self) -> Vec<f64> {
+        let usual = |top: f64| {
+            USUAL_RATES_HZ
+                .iter()
+                .copied()
+                .filter(|r| *r <= top)
+                .collect()
+        };
+        match &self.selected {
+            Selection::Sim => usual(f64::INFINITY),
+            Selection::Dt9837 { .. } => usual(DT9837_TOP_RATE_HZ),
+            Selection::Ni { devices } => {
+                // One clock runs the selection, so one such module sets the rates of all.
+                let divides =
+                    |d: &DiscoveredDevice| devices.contains(&d.id) && d.product.contains(NI_9234);
+                if self.devices().iter().any(divides) {
+                    let rates = NI_9234_DIVISORS.iter();
+                    rates.map(|n| NI_9234_TOP_RATE_HZ / n).collect()
+                } else {
+                    usual(f64::INFINITY)
+                }
+            }
+            Selection::Lanxi { addresses, .. } => {
+                // The modules run as one: a rate counts where every one of them has it.
+                let answers: &[LanxiAnswer] = self.last_lanxi.as_ref().map_or(&[], |s| &s.answers);
+                let mut each = answers
+                    .iter()
+                    .filter(|a| addresses.contains(&a.address))
+                    .filter_map(|a| a.module.as_ref().ok())
+                    .map(|m| {
+                        m.sample_rates
+                            .iter()
+                            .map(|r| f64::from(*r))
+                            .collect::<Vec<_>>()
+                    });
+                let mut rates = each.next().unwrap_or_default();
+                for other in each {
+                    rates.retain(|r| other.contains(r));
+                }
+                rates.sort_by(f64::total_cmp);
+                rates
+            }
+        }
+    }
+
     /// The `selected` object.
     pub fn selected_json(&self) -> Value {
+        let mut selected = self.selection_json();
+        selected["sample_rates_hz"] = json!(self.sample_rates_hz());
+        selected
+    }
+
+    fn selection_json(&self) -> Value {
         match &self.selected {
             Selection::Sim => json!({
                 "kind": "sim", "devices": [], "class": "sim", "source": "SIM",
@@ -1403,6 +1476,34 @@ pub fn hardware_holder(data_root: &Path) -> Option<String> {
     (holder.pid != std::process::id()).then(|| holder.advice())
 }
 
+/// How long a start waits for this service's own previous run to let the hardware go: past
+/// the 5 s a finished run gives its station to close.
+const OWN_RUN_RELEASE: Duration = Duration::from_secs(6);
+
+/// Take the station's hardware lock for a run of any test type.
+///
+/// While this same service holds it, a run that has just finished is still letting it go:
+/// some test types publish their end before their thread releases the lock. So wait for it,
+/// up to [`OWN_RUN_RELEASE`], rather than refuse the start as if another program held the
+/// hardware. Another program's lock is refused at once.
+pub fn acquire_hardware(
+    data_root: &Path,
+    bind: &str,
+    station: &str,
+) -> Result<LockGuard, LockError> {
+    let t0 = Instant::now();
+    loop {
+        match hertzforge_station::lock::acquire(data_root, bind, station) {
+            Err(LockError::Held(h))
+                if h.pid == std::process::id() && t0.elapsed() < OWN_RUN_RELEASE =>
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// What a run arms on.
 #[derive(Debug, Clone)]
 pub enum StationPlan {
@@ -1805,7 +1906,24 @@ pub fn sim_identity(spec: &SimPlantSpec) -> Value {
 
 /// Build the station a run arms on. The simulator through the factory; NI from a
 /// fresh scan through the factory's own classification. Never a simulator for NI.
+///
+/// Every test type builds here, so an arm that waits for sensors is announced here
+/// ([`crate::arming`]).
 pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBackend, MethodError> {
+    let built = build_unwatched(plan, scanner)?;
+    let Some(watch) = scanner.arming_watch() else {
+        return Ok(built);
+    };
+    // The DT9837A looks for open and shorted cables first, before anything it says.
+    let first = matches!(plan, StationPlan::Dt9837 { .. })
+        .then_some(hertzforge_hal::arming::ArmStep::Checking);
+    Ok(crate::arming::announced(built, first, watch))
+}
+
+fn build_unwatched(
+    plan: &StationPlan,
+    scanner: &dyn NiScanner,
+) -> Result<StationBackend, MethodError> {
     match plan {
         StationPlan::Sim {
             fs_hz,
@@ -2046,6 +2164,95 @@ mod tests {
         Scan {
             at_unix: 1,
             result: Ok(devices),
+        }
+    }
+
+    /// Another service's run just finishing is this service's own: a start sent on its end is
+    /// taken once the hardware is let go. A lock that is another program's is refused at once,
+    /// and one this service goes on holding is refused after the wait.
+    #[test]
+    fn a_start_waits_for_this_services_own_run_to_free_the_hardware() {
+        let dir = std::env::temp_dir().join(format!("hf_own_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = hertzforge_station::lock::acquire(&dir, "127.0.0.1:0", "station").unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let t0 = Instant::now();
+        let got = acquire_hardware(&dir, "127.0.0.1:0", "station");
+        let waited = t0.elapsed();
+        t.join().unwrap();
+        assert!(got.is_ok(), "refused while its own run let the hardware go");
+        assert!(waited >= Duration::from_millis(250), "no wait: {waited:?}");
+
+        let t0 = Instant::now();
+        assert!(acquire_hardware(&dir, "127.0.0.1:0", "station").is_err());
+        assert!(t0.elapsed() >= OWN_RUN_RELEASE, "{:?}", t0.elapsed());
+        drop(got);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every test type takes the hardware through the one function that waits: a direct
+    /// take would refuse a start sent on another test's end.
+    #[test]
+    fn no_test_type_takes_the_hardware_lock_past_the_shared_wait() {
+        let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let (mut direct, mut shared) = (Vec::new(), 0);
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
+                let text = text.replace("\r\n", "\n");
+                let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                shared += code.matches("station::acquire_hardware(").count();
+                let test = p.to_string_lossy().ends_with("_tests.rs");
+                if code.contains("lock::acquire(") && !test && !p.ends_with("station.rs") {
+                    direct.push(p);
+                }
+            }
+        }
+        assert!(direct.is_empty(), "{direct:?}");
+        assert!(shared >= 15, "only {shared} found");
+    }
+
+    /// What a setup's sample rate is chosen from follows the selected station.
+    #[test]
+    fn the_rates_offered_are_those_the_selected_station_runs_at() {
+        let mut s = Stations::new(Arc::new(FixedScanner(Ok(rig(false)))));
+        let usual = json!([1024.0, 2048.0, 4096.0, 8192.0, 12800.0, 16384.0, 25600.0, 51200.0]);
+        assert_eq!(s.selected_json()["sample_rates_hz"], usual);
+        s.selected = Selection::Dt9837 {
+            device: "DT9837A-1".into(),
+            acknowledged: false,
+        };
+        assert_eq!(s.selected_json()["sample_rates_hz"], usual);
+
+        let mut scan = rig(false);
+        let ids: Vec<String> = scan.iter().map(|d| d.id.clone()).collect();
+        for d in &mut scan {
+            d.product = "another module".into();
+        }
+        s.record_scan(scan_of(scan.clone()));
+        s.selected = Selection::Ni {
+            devices: ids.clone(),
+        };
+        assert_eq!(s.selected_json()["sample_rates_hz"], usual);
+        scan.last_mut().unwrap().product = "NI 9234".into();
+        s.record_scan(scan_of(scan));
+        let rates = s.sample_rates_hz();
+        assert!(!rates.contains(&8192.0), "a 9234 has no 8192 Hz: {rates:?}");
+        assert!(rates.windows(2).all(|w| w[0] < w[1]), "{rates:?}");
+        for r in &rates {
+            let n = 51_200.0 / r;
+            assert!((n - n.round()).abs() < 1e-9 && n <= 31.0, "{r}");
         }
     }
 

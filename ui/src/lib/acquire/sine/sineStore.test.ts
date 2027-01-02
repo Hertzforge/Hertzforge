@@ -49,20 +49,22 @@ function ready(sine: SineStore) {
 	sine.setup.limits.drive_vpk_abort = 0.8;
 }
 
+/** Each level's one-way sweeps. */
+const holds = (...n: number[]) => n.map((sweeps) => ({ sweeps, seconds: 300 }));
+
 /** A short sweep for a run that ends in a test: 50 to 800 Hz at 32 oct/min, two levels of one sweep each. */
 function short(sine: SineStore) {
 	ready(sine);
 	const t = sine.setup.test;
 	t.band_hz = [50, 800];
 	t.sweep.oct_per_min = 32;
-	t.sweep.sweeps = 2;
 	sine.setup.profile.rows = [
 		{ freq_hz: 20, quantity: 'accel_g', value: 1, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] },
 		{ freq_hz: 2000, quantity: 'accel_g', value: 1, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] }
 	];
 	sine.setup.schedule.levels = [-6, 0];
 	sine.setup.schedule.start_db = -6;
-	sine.setup.schedule.full_level = { by: 'sweeps', n: 1 };
+	sine.setup.schedule.holds = holds(1, 1);
 }
 
 const refusal = async (p: Promise<unknown>) => (await p.catch((e: unknown) => e)) as RequestError;
@@ -186,14 +188,14 @@ describe('the Sine store', () => {
 		const { sine } = await screen();
 		ready(sine);
 		sine.setup.cola.enabled = true;
-		sine.setup.test.sweep.sweeps = 2;
+		sine.setup.test.saved_end = { test: 'sweep', end: { sweeps: 2 }, rungs: { per_level: { sweeps: 1 }, full_level: { sweeps: 2 } } };
 		sine.setup.limits.channels.push({ channel: 1, shared_name: '', profile: { label: '', rows: [{ freq_hz: 10, quantity: 'accel_g', value: 3, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] }, { freq_hz: 3000, quantity: 'accel_g', value: 3, own_bands: false, alarm_db: [1.5, 1.5], abort_db: [3, 3] }], alarm_db: [1.5, 1.5], abort_db: [3, 3] } });
 		expect(sine.fieldErrors['limits.channels.0.channel']?.[0]).toMatch(/is a control channel/);
 		sine.setup.limits.channels = [];
 		await sine.checkSetup();
 		expect(sine.fieldErrors['cola.enabled']?.[0]).toMatch(/simulator has one/);
-		expect(sine.fieldErrors['test.end.sweeps']?.[0]).toMatch(/needs 4 to hold full level/);
-		expect([sine.counts.limits.errors, sine.counts.test.errors]).toEqual([1, 1]);
+		expect(sine.fieldErrors['test.end.sweeps']?.[0]).toMatch(/needs 6 to hold full level/);
+		expect([sine.counts.limits.errors, sine.counts.schedule.errors]).toEqual([1, 1]);
 	});
 
 	it('runs a sweep from identification through the review hold to the end of the schedule, ramping down', async () => {
@@ -230,11 +232,30 @@ describe('the Sine store', () => {
 		expect(sine.primary).toBe('reset');
 	}, 20000);
 
+	it("reads a new run's log on its own: nothing of the last run's is kept", async () => {
+		const { sine } = await screen();
+		short(sine);
+		await running(sine);
+		expect(await sine.stop()).toBe(true);
+		await until(() => sine.status?.state === 'finished', 15000);
+		await until(() => sine.log.length > 4);
+		const first = sine.status!.run_id;
+		const key = (e: { at_unix: number; text: string }) => `${e.at_unix} ${e.text}`;
+		const old = new Set(sine.log.map(key));
+		expect(await sine.reset()).toBe(true);
+		await running(sine);
+		expect(sine.status!.run_id).not.toBe(first);
+		await until(() => sine.log.some((e) => !old.has(key(e))));
+		expect(sine.log.filter((e) => old.has(key(e)))).toEqual([]);
+		expect(sine.log.map((e) => e.seq)).toEqual(sine.log.map((_, i) => sine.log[0].seq + i));
+		await sine.abort();
+	}, 20000);
+
 	it('holds, turns, jogs and goes to a frequency on a sweep; refuses a frequency outside the band', async () => {
 		const { sine } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		sine.setup.identification.review = false;
 		expect(await sine.apply()).toBe(true);
 		expect(await sine.start()).toBe(true);
@@ -260,13 +281,54 @@ describe('the Sine store', () => {
 		expect(sine.refusal?.title).toBe('Outside the Band');
 	}, 15000);
 
+	it('asks once before a run above the test spec arms, and runs the spec as scaled', async () => {
+		const { sine } = await screen({ speed: 20 });
+		short(sine);
+		sine.setup.identification.review = false;
+		const rows = JSON.parse(JSON.stringify(sine.setup.profile.rows));
+		sine.setup.scale = { how: 'db', multiplier: 1, db: 3.01 };
+		await sine.checkSetup();
+		expect(sine.check?.derived?.above_spec).toMatchObject({ db: 3.01, question: 'Did you mean -3.01 dB?' });
+		expect(sine.fieldWarnings['profile.scale.value']).toHaveLength(1);
+		expect(sine.counts.profile.warnings).toBe(1);
+		expect(sine.setup.profile.rows).toEqual(rows);
+		expect(await sine.apply()).toBe(true);
+		expect(sine.status?.spec_scale_db).toBe(3.01);
+		for (const go of [() => sine.start(), () => sine.arm()]) {
+			expect(await go()).toBe(false);
+			expect(sine.aboveSpecAsk).toMatchObject({ db: 3.01 });
+			sine.cancelAboveSpec();
+			expect([sine.aboveSpecAsk, sine.refusal, sine.status?.state]).toEqual([null, null, 'configured']);
+			expect(await sine.confirmAboveSpec()).toBe(false);
+		}
+		await sine.arm();
+		expect(await sine.confirmAboveSpec()).toBe(true);
+		expect([sine.aboveSpecAsk, sine.status?.state]).toEqual([null, 'armed']);
+		expect(await sine.start()).toBe(true);
+	}, 20000);
+
+	it('runs every sweep up, going back undriven between them, and ends with the schedule', async () => {
+		const { sine } = await screen({ speed: 5 });
+		short(sine);
+		sine.setup.test.sweep.path = 'every_up';
+		sine.setup.schedule.holds = holds(1, 2);
+		sine.setup.identification.review = false;
+		await sine.checkSetup();
+		expect([sine.check?.derived?.total_sweeps, sine.check?.derived?.test_s]).toEqual([3, 22.5]);
+		expect(await sine.apply()).toBe(true);
+		expect(await sine.start()).toBe(true);
+		await until(() => sine.now?.returning === true);
+		expect(sine.now?.direction).toBe('up');
+		await until(() => sine.status?.state === 'finished', 15000);
+		expect(sine.status?.end?.outcome).toBe('completed');
+		expect(sine.log.filter((e) => /^sweep \d done/.test(e.text))).toHaveLength(3);
+	}, 20000);
+
 	it("refuses the sweep verbs on a dwell, and offers them only on a sweep", async () => {
 		const { sine, client } = await screen();
 		short(sine);
 		sine.setup.test.kind = 'dwell';
-		sine.setup.test.dwell = { freq_hz: 250, by: 'seconds', seconds: 300, cycles: 1000 };
-		sine.setup.schedule.per_level = { by: 'seconds', n: 30 };
-		sine.setup.schedule.full_level = { by: 'seconds', n: 30 };
+		sine.setup.test.dwell = { freq_hz: 250 };
 		sine.setup.identification.review = false;
 		expect(await sine.apply()).toBe(true);
 		expect(await sine.start()).toBe(true);
@@ -284,7 +346,7 @@ describe('the Sine store', () => {
 		const { sine } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 1, 2);
 		sine.setup.schedule.levels = [-12, -6, 0];
 		sine.setup.schedule.start_db = -12;
 		sine.setup.identification.review = false;
@@ -309,7 +371,7 @@ describe('the Sine store', () => {
 		const { sine, client } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		expect(await sine.apply()).toBe(true);
 		const before = sine.liveParams;
 		expect(before.map((p) => [p.key, p.live, p.enabled, p.reason])).toEqual([
@@ -337,7 +399,7 @@ describe('the Sine store', () => {
 		const { sine, client } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		expect(await sine.importLaw('/laws/sine_template.wasm')).toBe(true);
 		await running(sine);
 		expect(sine.liveParams.map((p) => [p.key, p.live])).toEqual([
@@ -369,7 +431,7 @@ describe('the Sine store', () => {
 		const { sine, observer } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		await running(sine);
 		const obs = await observer();
 		expect((await refusal(obs.request('sine.hold'))).reason).toBe('not_controller');
@@ -393,7 +455,7 @@ describe('the Sine store', () => {
 		const { sine } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		expect(await sine.importLaw('/laws/sine_misbehave.wasm')).toBe(true);
 		sine.setup.law.params.after_s = 1;
 		// Not `running`, which waits to see the run engaged: this law is late from the first
@@ -413,7 +475,7 @@ describe('the Sine store', () => {
 		const { acq, sine } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		const srs = new SrsStore(acq, { local: null, checkDelayMs: 0 });
 		await srs.sync();
 		srs.setup.limits.drive_vpk_ceiling = 0.5;
@@ -437,7 +499,7 @@ describe('the Sine store', () => {
 		const { sine, client } = await screen();
 		short(sine);
 		sine.setup.test.sweep.oct_per_min = 2;
-		sine.setup.test.sweep.sweeps = 4;
+		sine.setup.schedule.holds = holds(1, 3);
 		const views = new SineViewsState(client, { setupTitle: () => sine.setup.title, showing: () => true, storage: null, session: null, events: null, subscribeDelayMs: 0 });
 		const stop = views.watch();
 		await until(() => views.accepted !== null);
@@ -451,10 +513,10 @@ describe('the Sine store', () => {
 		views.selectPage(views.pages.find((p) => p.name === 'Responses')!.id);
 		await until(() => views.accepted?.plots?.length === 2 && views.accepted.plots[1].quantity === 'phase');
 		const response = views.page.panels.find((p) => p.kind === 'plot' && p.plot.quantity === 'response')!.id;
-		// a time history added to the page is asked for with its point count
+		// a time history added to the page is asked for by the seconds it shows
 		const time = views.addPlot('time') as string;
 		await until(() => views.accepted?.plots?.length === 3);
-		expect(views.accepted?.plots?.map((p) => [p.id, p.quantity, p.points ?? null])[2]).toEqual([time, 'time', 1024]);
+		expect(views.accepted?.plots?.map((p) => [p.id, p.quantity, p.points ?? null, p.window_s ?? null])[2]).toEqual([time, 'time', 4096, 1]);
 		await running(sine);
 		await until(() => views.views(response).length > 0);
 		expect(views.views(response)[0].view).toBe('spectrum');
@@ -463,8 +525,22 @@ describe('the Sine store', () => {
 		expect(await bad({ quantity: 'control', channels: 'all' })).toBe('plots[0].channels');
 		expect(await bad({ quantity: 'response', points: 512 })).toBe('plots[0].points');
 		expect(await bad({ quantity: 'time', points: 10 })).toBe('plots[0].points');
+		expect(await bad({ quantity: 'time', window_s: 90 })).toBe('plots[0].window_s');
 		expect(await bad({ quantity: 'spectrum' })).toBe('plots[0].quantity');
 		stop();
 		await sine.abort();
 	}, 15000);
+});
+
+describe('the review hold', () => {
+	it('has what the identification predicts: the drive in volts peak, and a word on every limit', async () => {
+		const { sine } = await screen();
+		short(sine);
+		await running(sine);
+		const review = sine.status?.review;
+		expect(review?.rows.some((r) => r.control)).toBe(true);
+		expect(review?.drive?.peak_v).toBeGreaterThan(0);
+		expect(review?.drive?.ceiling_v).toBe(0.5);
+		await sine.abort();
+	});
 });

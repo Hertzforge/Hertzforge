@@ -175,6 +175,19 @@ def render_html(report: Report, objects: Mapping[str, Any],
     return _page_html(payload, active, css)
 
 
+def _with_the_projects_details(build):
+    """`build`, reading the details the report is to give (`identity.details_for`)."""
+    @functools.wraps(build)
+    def built(report, objects, *args, **kwargs):
+        from ..core.project_details import reading
+        from .identity import details_for
+
+        with reading(details_for(report, objects)):
+            return build(report, objects, *args, **kwargs)
+    return built
+
+
+@_with_the_projects_details
 @nothing_changes()
 def _report_payload(report, objects, unit_system=None, edit=False,
                     object_groups=None, labels=None,
@@ -1084,6 +1097,10 @@ def _build_block(block, objects, us, object_groups=None):
             geometry = objects.get(
                 resolve_binding('@basis:Geometry', objects, object_groups) or '')
             built = _grid_block(block, drawn, objects, us, geometry)
+        elif block.get('mode') == 'checked':
+            from .derivation_figures import checked_block
+
+            built = checked_block(block, us)
         elif block.get('mode') in ('derived', 'tones', 'mixed', 'coherence_map'):
             from . import derivation_figures as figures
 

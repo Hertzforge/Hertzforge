@@ -317,7 +317,8 @@ def test_several_channels_stop_where_one_limit_or_a_matrix_is_chosen(walk):
 
 def test_a_finding_that_blocks_stops_it_and_is_not_accepted(walk):
     p = runs(2)
-    p['Run 1'].ordinate[0, int(12 * RATE)] = 90.0
+    # so often that no part is long enough for the frame-by-frame checks
+    p['Run 1'].ordinate[0, ::int(RATE / 2)] = np.nan
     walk.open(p).begin('random', {'Run 1': FIELD, 'Run 2': FIELD})
     views = walk.look('run_all_stages', derivation=walk.record, keep=True)
     assert ran(views) == ['project.screen_data']
@@ -330,7 +331,7 @@ def test_a_finding_that_blocks_stops_it_and_is_not_accepted(walk):
     assert walk.open_findings('Blocks issue') == blocks
     # settled, it goes on
     walk.do('apply_finding_action', data='Run 1 Screened',
-            findings=','.join(row['Number'] for row in blocks), action='mask')
+            findings=','.join(row['Number'] for row in blocks), action='keep')
     views = walk.look('run_all_stages', derivation=walk.record, keep=True)
     assert ran(views)[0] == 'project.reduce_data'
 

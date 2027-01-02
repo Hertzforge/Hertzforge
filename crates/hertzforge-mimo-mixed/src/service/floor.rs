@@ -926,7 +926,9 @@ impl MimoMixedService {
         guards::apply_ceilings(&mut d, self.band, self.df, &ceilings);
         if let Some(h_l) = self.h_l.as_ref().filter(|_| self.cfg.p() > 0) {
             let limits = self.cfg.limits.clone();
-            guards::limit_responses(&mut d, h_l, &|i, line| limits[i].ceiling(line), self.band);
+            let held =
+                guards::limit_lines(&mut d, h_l, &|i, line| limits[i].ceiling(line), self.band);
+            self.held_by = held.held_by();
         }
         self.drive_full = Some(d);
         self.floor_misses = 0;

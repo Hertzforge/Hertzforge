@@ -42,7 +42,7 @@ export const MS_PAGE_QUANTITIES: Record<MsPageKind, MimoShockQuantity[]> = {
 
 export const MS_TIME_QUANTITIES: readonly MimoShockQuantity[] = ['pulse', 'drives'];
 /** The quantities drawn per control: a plot may pick one control. */
-export const MS_CHANNEL_QUANTITIES: readonly MimoShockQuantity[] = ['pulse', 'srs', 'identification'];
+export const MS_CHANNEL_QUANTITIES: readonly MimoShockQuantity[] = ['pulse', 'srs', 'control_error', 'identification'];
 
 export const MS_PAGES: PulsePageSet<MsPageKind, MimoShockQuantity> = {
 	testType: 'mimo_shock',
@@ -62,6 +62,7 @@ export const MS_SCREEN: PulseScreenSpec<MsPageKind, MimoShockQuantity> = {
 	plots: [
 		['pulse', { words: 'Pulse', help: "Each control's measured pulse over its reference at the level fired, moved by its delay, with its tolerance band.", group: 'time', families: ['measured', 'reference', 'tolerance'] }],
 		['srs', { words: 'SRS', help: "Each control's measured SRS over its target at the level fired, with its tolerance band.", group: 'frequency', families: ['measured', 'reference', 'tolerance'] }],
+		['control_error', { words: 'Control Error', help: "How far each control's SRS is from its target in dB, against its tolerance about a flat line at 0. With many controls, the four furthest out, or the one picked.", group: 'frequency', families: ['measured', 'reference', 'tolerance'] }],
 		['drives', { words: 'Drives', help: 'Every drive as played, in volts.', group: 'time', families: ['drive'] }],
 		['verdicts', { words: 'Verdicts', help: "Each control's judgement of the latest pulse: why it failed, its error and its delay.", group: 'numbers' }],
 		['ladder', { words: 'Ladder', help: 'The levels, the pulses fired and passed at each, and the level in force.', group: 'numbers' }],

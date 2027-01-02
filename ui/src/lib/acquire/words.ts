@@ -298,7 +298,12 @@ export function recordProblem(record: { problem: string | null } | null | undefi
 
 const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	format_leaves_out: 'Not All Would Be Saved',
+	bringing_back: 'The Project Is Being Brought Back',
 	file_changed: 'The File Changed',
+	file_exists: 'The File Is Already There',
+	name_too_long: 'The Name Is Too Long',
+	other_project: 'Another Project Is Open',
+	setup_changed: 'The Setup of the Test Has Changed',
 	voids_signature: 'A Signature Would Not Stand',
 	bad_params: 'Request Not Accepted',
 	not_controller: 'This Screen Is Observing',
@@ -311,6 +316,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	not_a_rung: 'Not a Level of the Schedule',
 	feasibility_exceeded: 'Exceeds the Shaker Ratings',
 	override_not_needed: 'No Override Needed',
+	above_spec_unconfirmed: 'Above the Test Spec',
 	arm_refused: 'The Station Refused to Arm',
 	ni_driver_unavailable: 'NI-DAQmx Is Not Installed',
 	no_ni_devices: 'No NI Devices Found',
@@ -588,7 +594,7 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationC
 		case 'dt9837_emulated':
 			return { text: 'DT9837A emulator', sim: true };
 		case 'dt9837_real':
-			return { text: 'DT9837A hardware, experimental', sim: false };
+			return { text: 'DT9837A hardware', sim: false };
 		case 'lanxi_emulated':
 			return { text: 'LAN-XI emulator', sim: true };
 		case 'lanxi_real':
