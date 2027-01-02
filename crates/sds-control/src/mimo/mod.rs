@@ -29,6 +29,7 @@ pub mod limits;
 pub mod model;
 pub mod record;
 pub mod reference;
+pub mod saved_settings;
 pub mod setup;
 pub mod sim;
 pub mod stored;

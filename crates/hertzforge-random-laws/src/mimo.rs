@@ -142,7 +142,7 @@ pub trait MimoLawFactory: Send + Sync {
     /// The law built for a run of `setup`. A law file gets `budgets.call` as
     /// the deadline of its constructor and of every `iterate` call, and
     /// `budgets.seed` as the deadline of its first solve; a built-in law runs
-    /// natively, and the run measures its calls against the same budgets.
+    /// natively, is told both, and the run measures its calls against them.
     /// Fails when the law refuses the setup (a shape it does not support,
     /// dimensions it cannot run).
     fn build(
@@ -204,7 +204,7 @@ impl MimoLawFactory for BuiltinMimoFactory {
     fn build(
         &self,
         setup: &MimoSetup,
-        _budgets: LawBudgets,
+        budgets: LawBudgets,
     ) -> Result<Box<dyn MimoControlLaw + Send>, ChoiceError> {
         let vals = self
             .params
@@ -212,7 +212,7 @@ impl MimoLawFactory for BuiltinMimoFactory {
             .map(|p| Ok((p.key.clone(), value(p)?)))
             .collect::<Result<Vec<_>, ChoiceError>>()?;
         self.law
-            .build(setup, &vals)
+            .build_within(setup, &vals, budgets.call, budgets.seed)
             .map_err(|e| ChoiceError::BadConfig(e.0))
     }
 }

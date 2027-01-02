@@ -15,13 +15,6 @@
 //! frequency response. The default law's closed loop ([`crate::factor`]) then
 //! holds that reference, as `buzz_match` and `min_drive` hold theirs.
 //!
-//! By default both laws carry N. Hunter's refinements (see "Refinements by
-//! N. Hunter" below), except the weighting by the target, which is off by
-//! default in `independent` (Choice 21); each one's parameter sets the law
-//! back to the published method. `nearly_independent` also has an open form, his law as his note
-//! runs it: the same drive on every call, with no correction from the
-//! response.
-//!
 //! # Sources
 //!
 //! - R. L. Mayes and D. P. Rohe, "Physical Vibration Simulation of an Acoustic
@@ -63,44 +56,33 @@
 //! same idea, Cap, Norman and Smallwood's rescale of the whole response
 //! matrix, is the one implemented.
 //!
-//! # Refinements by N. Hunter
+//! # Refinements
 //!
-//! The refinements below are N. Hunter's, from his unpublished note "The
-//! Independent Drive Law, Step by Step" (18 November 2026), a private
-//! communication, and are used with his permission. No published paper gives
-//! them. They are the defaults, except the weighting in `independent`
-//! (Choice 21); the parameter named after each sets it back to the published
-//! form.
+//! Four additions to the published methods, each with a setting; with all of them off both laws
+//! are the published ones. The ideas are N. Hunter's. They are written here from a description of
+//! the mathematics and from the literature, not from N. Hunter's code.
 //!
-//! 1. **Weighting by the target** (his step 2). Each control's row of `A` and
-//!    its target autospectrum are divided by that target, so every control's
-//!    error counts in proportion to its own level, and a control with a zero
-//!    target takes no part in the solve on that line. Both laws declare it;
-//!    the default in `nearly_independent`, off by default in `independent`
-//!    (Choice 21). `solve_weighting` `none` is the published form.
-//! 2. **Non-negative least squares** (his steps 3 and 4). Where the plain
-//!    solve gives a negative level, the levels are the minimizer of the same
-//!    objective over levels of zero or more, instead of the plain levels with
-//!    the negative ones set to zero. Both laws; `solve` `set_to_zero` is the
-//!    published form.
-//! 3. **The exactness test** (his step 5). Where the plain least-squares
-//!    levels with no regularization are all zero or more and leave a relative
-//!    residual at or below 1e-10, independent drives meet the reference
-//!    exactly: those are the line's levels, and the loop starts there from the
-//!    diagonal drive where it can hold it (Choice 11). `nearly_independent`
-//!    only; `exact_tolerance` 0 is the
-//!    published form.
-//! 4. **The level set** (his step 10). On a line that is not exact, the
-//!    first drive is scaled by one number, the sum of the targets over the sum
-//!    of the autospectra the frequency response predicts for it, so the total
-//!    predicted power equals the total specified. In the closed loop it sets
-//!    only the first drive's level; the loop then sets the level from the
-//!    response. `nearly_independent` only; `level_set` off is the published
-//!    form.
+//! - **Relative fit** (`relative_fit`, both laws). Each control's equation is divided by its
+//!   reference, so the solve makes errors small relative to each control and a quiet one counts as
+//!   much as a loud one. Each drive is then damped in proportion to its own column of the divided
+//!   matrix (D. W. Marquardt, "An Algorithm for Least-Squares Estimation of Nonlinear Parameters",
+//!   J. SIAM 11, 1963); one constant for all, set by the largest, would suppress exactly the drives
+//!   that need the most level. It is off in `independent`, where the damping then starts every
+//!   level low, and where a reference out of reach is missed from below.
+//! - **Constrained levels** (`constrained_levels`, both laws). On a line where a level is solved
+//!   below zero, the least-squares problem is solved again with no level allowed below zero
+//!   ([`crate::nonneg`]), instead of setting that level to zero and leaving the others, which had
+//!   been solved to be offset by it. Every other line keeps the published solve to the last bit.
+//! - **Lines met** (`met_tolerance`, nearly independent only). Where uncorrelated drives meet
+//!   the reference autospectra within the tolerance, solved with no damping, nothing is better,
+//!   and their response is the reference and they are the drive. The damped levels would never
+//!   pass, so the test has its own solve.
+//! - **Level match** (`match_level`, nearly independent only). Where the regularized inverse does
+//!   not reach the whole reference, its first drive is multiplied by the one factor that brings the
+//!   predicted total over the controls to the specified total.
 //!
-//! His note's law is open loop: after the first command it sends the same
-//! drive on every call. `loop` `open` is that law (Choice 20); `closed`, the
-//! default, closes the default law's loop around the same reference.
+//! `closed_loop` off runs the nearly independent law with no feedback: the drive comes from the
+//! frequency response alone, and is worked out again only when that changes.
 //!
 //! # Choices This Implementation Makes
 //!
@@ -116,23 +98,11 @@
 //!    defined result. A control no drive reaches (a zero row) adds nothing; a
 //!    drive that reaches no control (a zero column) gets level zero, to
 //!    rounding (under 1e-12 of the line's largest level).
-//! 2. **The constant per line.** Each line is solved on its own, as Mayes and
-//!    Rohe process each line separately. With `solve_weighting` `none`, `c` is
-//!    the parameter times the largest diagonal element of `A^T A` on the line,
-//!    as published. With `target`, the term is scaled drive by drive: drive
-//!    `d`'s is the parameter times its own diagonal element `(A^T A)_dd` of
-//!    the weighted matrix, the scaling of D. W. Marquardt ("An Algorithm for
-//!    Least-Squares Estimation of Nonlinear Parameters", J. SIAM 11, 1963),
-//!    which is ridge regression on columns of equal size. Divided by their
-//!    targets, the columns differ by the square of the level each drive needs,
-//!    so one constant for the line over-regularizes every drive that needs a
-//!    high level; scaled, every drive is regularized by the same relative
-//!    amount (on a decoupled structure, every level is short by `c / (1 + c)`
-//!    at the seed and by that factor less on each loop). A drive whose column
-//!    is zero has no term and gets level zero.
-//! 3. **The negative rule** (with `solve` `set_to_zero`). A negative solved
-//!    level is set to zero, the rule of Hunter, Cross and Nelson and of
-//!    Schultz. Mayes and Rohe set it to "a
+//! 2. **The constant per line.** `c` is the parameter times the largest
+//!    diagonal element of `A^T A` on each line, each line solved on its own as
+//!    Mayes and Rohe process each line separately.
+//! 3. **The negative rule.** A negative solved level is set to zero, the rule
+//!    of Hunter, Cross and Nelson and of Schultz. Mayes and Rohe set it to "a
 //!    small positive value" and give no value; `negative_floor` sets it to that
 //!    fraction of the line's largest solved level, 0 by default. The rule is
 //!    applied once, with no second solve over the remaining drives.
@@ -158,8 +128,8 @@
 //!    have no base to measure a rise from and would rise unlimited. So a level
 //!    zeroed on one line while its drive is non-zero elsewhere comes back by
 //!    doubling once a loop from the floor, about 19 loops for 60 dB, at the
-//!    default limit; `negative_floor` above zero (Mayes and Rohe's "small
-//!    positive value") shortens this. A drive that is zero on every in-band
+//!    default limit; with `constrained_levels` off, `negative_floor` above zero
+//!    (Mayes and Rohe's "small positive value") shortens this. A drive that is zero on every in-band
 //!    line has no level to measure a rise from: the law applies no rise limit
 //!    to it, and the core's change cap governs what is played.
 //! 6. **The step.** The default, `convergence` 1, is Eq. 6 whole, the
@@ -168,20 +138,11 @@
 //!    gives one. The whole step passes measurement noise to the drive on any
 //!    structure, because `A = |H|^2` has only non-negative entries and is
 //!    often badly conditioned where `H` is not. On a feasible, well-conditioned
-//!    3 x 3 structure with the test harness's 1 percent noise and the published
-//!    solve and weighting, over loops 10 to
+//!    3 x 3 structure with the test harness's 1 percent noise, over loops 10 to
 //!    30 the drive changed 1.70 dB a loop on average and up to 3.01 dB (the
 //!    rise limit) while the worst control moved 0.11 dB; with `convergence`
 //!    0.5 the drive changed 0.74 dB on average and up to 1.25 dB
-//!    (`tests/independent.rs`). On an infeasible 3 x 3 structure with
-//!    1 percent noise, over loops 10 to 30, the defaults (`solve`
-//!    `nonnegative`, `solve_weighting` `none`) moved the worst control
-//!    0.27 dB and the drive 0.45 dB a loop on average, against 0.30 dB and
-//!    0.48 dB published. With both refinements (`solve_weighting` `target`
-//!    as well), where levels are held at zero, the noise moves the loop more:
-//!    0.63 dB and 2.65 dB, and the number of levels held at zero changed on
-//!    4 of those 21 loops (on none in the other settings); with
-//!    `convergence` 0.5, 0.41 dB and 1.43 dB (`tests/independent.rs`).
+//!    (`tests/independent.rs`).
 //! 7. **The frequency response.** Both laws use the frequency response the
 //!    core hands them on each call. `S+` is formed again when it changes (the
 //!    FRF updated during the run). The nearly independent reference is formed
@@ -190,9 +151,7 @@
 //! 8. **The reference.** Both laws read the specified reference's autospectra
 //!    only; its cross terms are not used.
 //! 9. **The trial response.** For the nearly independent reference the levels
-//!    are solved as `solve` and `solve_weighting` say (with `set_to_zero`, the
-//!    negative rule at zero; `negative_floor` is not declared by this law), the
-//!    exactness test is applied, and the trial response
+//!    are solved with the published negative rule (zero) and the trial response
 //!    `H diag(g) H^H` is formed as the Gram matrix of `H diag(sqrt(g))`, so it
 //!    is positive semi-definite by construction, and so is its rescale, a
 //!    congruence by a non-negative diagonal.
@@ -205,124 +164,34 @@
 //!     the closed loop's seed, `H^+ G H^+^H`, with the default law's truncated
 //!     pseudo-inverse (1e-3), its caps (+3.5 / -6 dB) and its rank rule (1e-6);
 //!     they name a Tikhonov pseudo-inverse with no parameter, and no source
-//!     says how to close the loop on the method. On an exact line the
-//!     reference is the response of the exact levels, `H diag(g) H^H`, and the
-//!     first drive is `diag(g)` itself, handed to the loop with
-//!     `FactorLoop::seed_with`, wherever the loop can hold it: where its
-//!     truncated pseudo-inverse keeps every drive direction (`H^+ H = I`: as
-//!     many controls as drives or more, and nothing below the 1e-3
-//!     truncation). Elsewhere (more drives than controls, or the inverse
-//!     truncated on the line) the loop cannot hold a diagonal drive, and
-//!     playing it first would change the drive at the next loop, by up to
-//!     16 dB on a wide structure, with no change in the response; so in the
-//!     closed loop the first drive there is the loop's own, the least drive
-//!     that gives the same response, and the scalar diagnostic
-//!     `exact_not_held` counts those lines. The open form plays `diag(g)` on
-//!     every exact line (Choice 20). With no exact line and the level set off,
-//!     the loop's own seed is used, as before.
+//!     says how to close the loop on the method.
 //! 12. **Shapes.** Both laws take all three shapes: with more controls than
 //!     drives the solve is least squares, with fewer it is regularized minimum
 //!     norm; nothing in either method needs a square system.
 //! 13. **Outside the band** every drive is zero and nothing is counted.
-//! 14. **The weighting's reach.** With `solve_weighting` `target`, row `k` of
-//!     `A` and its right side are divided by the target autospectrum `t_k`;
-//!     a control with `t_k` zero gets a zero row and a zero right side. In the
-//!     feedback step of `independent` the error `r - x` is weighted the same
-//!     way, so the step solves the weighted system. Unlike the shared
-//!     `weighting` of the default law, which leaves a square system's solution
-//!     unchanged, this weighting changes the levels of a square system too
-//!     wherever `c > 0` or a level is held at zero, so it has its own name.
-//!     It also changes the trial levels, and so the coherence of the nearly
-//!     independent reference: with more controls than drives the loop can
-//!     settle further from the specified autospectra than the published form
-//!     does, or closer. On the crate's 6 x 4 test structure the defaults
-//!     settle 0.04 dB closer (3.134 against 3.174 dB, worst control, loop 30);
-//!     on two other 6 x 4 structures, 0.52 dB further and 0.57 dB closer.
-//! 15. **The non-negative objective.** The seed (and the trial levels) solve
-//!     `min ||A g - t||^2 + sum_d c_d g_d^2` over `g >= 0`; each feedback step
-//!     of `independent` solves `min ||A g - (A g_last + e W (r - x))||^2 +
-//!     sum_d c_d (g_d - g_last,d)^2` over `g >= 0`, the objective whose
-//!     unconstrained minimizer is the published step, with `W` the weighting
-//!     and `c_d` the constant of Choice 2 (`c` for every drive unweighted).
-//!     Both are posed as one
-//!     least-squares system with the rows `diag(sqrt(c_d))` appended and handed to
-//!     the active-set solver ([`nonnegative_least_squares`], Lawson and
-//!     Hanson's method, written from the 1974 book). The solver runs only on a
-//!     line whose unconstrained levels include a negative one, so elsewhere
-//!     the levels are the published levels bit for bit. The change limit then
-//!     applies as before; `negative_floor` has no effect with this solve.
-//! 16. **The solver's bound.** At most `3 n` least-squares subproblems for
-//!     `n` drives (Lawson and Hanson's bound), each by Householder QR. If the
-//!     bound is reached, a subproblem's columns are dependent, an input is not
-//!     finite (or its norm overflows), or a step toward a subproblem's
-//!     solution is not finite, the line takes the published rule (negative
-//!     levels to zero) and the scalar diagnostic `solve_fallbacks` counts it. The solver uses only arithmetic
-//!     and square roots in a fixed order, so the law file takes the same steps
-//!     as the native law (see the parity note in [`crate::pareto`]).
-//! 17. **The exactness residual.** `||A g - t|| / ||t||`, with the weighting
-//!     if it is on (then `t` is 1 for every control with a target, the
-//!     note's `||A~ s - 1|| / sqrt(M)`), from the plain levels with `c = 0`,
-//!     whatever the regularization constant: with any regularization the
-//!     residual is never that small. The per-line diagnostic `exact` marks
-//!     the lines; `held_at_zero` counts the levels the non-negative solve held
-//!     at zero; `negative_levels` keeps its meaning, the levels of the plain
-//!     solve below zero.
-//! 18. **The level set's sums.** The targets are the specified autospectra
-//!     and the predicted autospectra those of `H X H^H` through the whole
-//!     estimate, not the loop's truncated inverse. On a square or wide
-//!     structure of full rank every reference is reachable, the predicted
-//!     power is the specified, and the factor is 1 to rounding: the level set
-//!     acts where there are more controls than drives (or the inverse drops
-//!     a direction). A zero or non-finite sum gives the factor 1, counted in
-//!     `level_set_guarded`. The factor is reported per line as a ratio,
-//!     `level_set_factor`, not in decibels: a factor within rounding of 1 has
-//!     a logarithm that is all rounding, and the native law and the law file
-//!     round differently (the reason `min_drive` reports a ratio too).
-//! 19. **The level set in the closed loop.** The scaled drive is handed to the
-//!     loop with `FactorLoop::seed_with`, which takes it as the drive last
-//!     played (it lies in the loop's range, so it is held as given); from the
-//!     next loop on the loop is the shared loop, unchanged.
-//!     On a 6 x 4 structure with an exact estimate the run with the level set
-//!     reaches the run without it to 4e-14 by loop 40 (`tests/level_set.rs`).
-//! 20. **The open form.** On every call the law returns its own drive for the
-//!     frequency response it is handed: the diagonal drive on an exact line,
-//!     whether or not the closed loop could hold it, otherwise the loop's first drive `H^+ G H^+^H` scaled by the level set
-//!     when that is on. It does not read the response. While the estimate is
-//!     held, bit for bit, on the band, it returns the same drive (and reports
-//!     a change of 0 dB); when the estimate changes, the reference and the
-//!     drive are formed again from it. The open form does not correct from
-//!     the response, so its error is whatever the model's error is; the
-//!     core's level, limits, ceilings and aborts act on it as on any law.
-//!     `convergence` has no meaning in it.
-//! 21. **The weighting is off by default in `independent`.** Least squares
-//!     on the relative error, where the targets cannot all be met, settles
-//!     low, because an overshoot of a control costs more than the same
-//!     undershoot. In N. Hunter's law the weighted solve gives only the trial
-//!     drives, whose levels are then replaced by the specified autospectra
-//!     (and set by his level step where that is not exact), so the bias does
-//!     no harm; in `independent` the solved levels are the drive that is
-//!     played, and nothing after the solve sets the level. On the benchmark's
-//!     tuning structures, with the weighting on, `independent` ran 3 to 7 dB
-//!     low on every case, and the non-negative solve without the weighting
-//!     had the level right. This reading and the default are Hertzforge's,
-//!     to be confirmed with the author; `nearly_independent` keeps his
-//!     weighting by default.
-//!
-//! # Ideas Not Built
-//!
-//! - From N. Hunter's note: the rank rule by a gap in the singular values
-//!   (his step 8), the coherence cap (step 9, off by its own default), the
-//!   first-command ceiling (step 11) and the running ceiling of his open
-//!   loop. The shared loop's rank rule (in both forms here) and the core's
-//!   level, ceilings and start-up level own those.
+//! 14. **When a line is met.** Levels are solved with no damping, negative ones become zero, and
+//!     the response they give is compared with the reference over all controls at once. Rounding can
+//!     put a zero level slightly under zero, so the comparison comes after the zeroing. A control
+//!     with no reference takes part: were it moved, the loop would still have an error to correct.
+//! 15. **Lines met, in the closed loop.** The loop remembers a response, not a drive, and forms its
+//!     drive by its own inverse. With more drives than controls, or with a direction cut off by the
+//!     truncation, that is a smaller drive than the uncorrelated one that gives the same response.
+//!     The first drive on such a line is then already the loop's, to avoid a jump on the second
+//!     call. `met_lines_replaced` counts them.
+//! 16. **A constrained solve with no answer** leaves its line to the published rule for negative
+//!     levels, and is counted.
+//! 17. **A value that is not a finite number**, in a reading or in the frequency response, is
+//!     refused by name on a line in the band, and nothing the law remembers changes. It would
+//!     otherwise spread to every drive on its line.
 
 use crate::factor::{FactorLoop, LoopSettings, Step};
+use crate::nonneg::nonneg_least_squares;
 use crate::pareto;
 use crate::pinv::ALL_SHAPES;
 use crate::spec::{DiagDecl, DiagKind, LawSpec, ParamDecl, ParamKindDecl, ParamVal};
 use crate::support::{
-    band_matrix, convergence_param, diag_clamped, diag_condition, diag_correction, diag_kept,
-    gram_packed, largest_change_db, ZERO,
+    band_matrix, convergence_param, diag_clamped, diag_condition, diag_correction, diag_held,
+    diag_kept, gram_packed, largest_change_db, over_line_chunks, ZERO,
 };
 use crate::BuiltinMimoLaw;
 use hertzforge_sdm::law::{
@@ -342,473 +211,244 @@ const LIMIT_FLOOR: f64 = 1e-6;
 // The mathematics
 // ---------------------------------------------------------------------------
 
-/// The regularized inverse `S+` of the squared-magnitude matrix on each
-/// in-band line, drives by controls, real, row-major (`nb * nd * nc`).
-///
-/// `A_kd = |H_kd|^2` (Mayes and Rohe, Eq. 3); `S+ = (A^T A + C)^-1 A^T`
-/// (their Eq. 4), formed from the singular value decomposition after
-/// dropping singular values at or below the numerical floor.
-///
-/// Unscaled (`scaled` false), `C = c I` with `c = constant * max_d (A^T A)_dd`
-/// (their section 7.2), and `S+ = V diag(s / (s^2 + c)) U^T`.
-///
-/// Scaled (`scaled` true, the weighting by the target), `C = constant *
-/// diag(A^T A)`: each drive's own diagonal element (Marquardt's scaling). With
-/// `N = diag(n_d)`, `n_d` the norm of column `d`, and `A' = A N^-1`,
-/// `S+ = N^-1 (A'^T A' + constant I)^-1 A'^T`, the same formula on columns of
-/// unit norm. A zero column has no term and a zero row of `S+`.
-///
-/// `a` holds the (weighted) squared magnitudes, real in the real parts. Also
-/// returns each drive's constant on each line (`nb * nd`): the term
-/// `C_dd` that multiplies `(g_d - prior_d)^2`.
-fn inverse_of(
-    a: &MatrixStack,
+/// How the levels are solved: the published solve and the two refinements of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LevelRules {
+    /// The Tikhonov constant.
     constant: f64,
-    scaled: bool,
-) -> Result<(Vec<f64>, Vec<f64>), LawError> {
-    let (nb, nc, nd) = a.dims();
-    let mut norms = vec![1.0; nb * nd];
-    let unit;
-    let a_svd = if scaled {
-        let mut u = a.clone();
-        for i in 0..nb {
-            let line = u.line_mut(i);
-            for d in 0..nd {
-                let n = (0..nc)
-                    .map(|r| line[r * nd + d].re.powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                norms[i * nd + d] = n;
-                for r in 0..nc {
-                    line[r * nd + d] = if n > 0.0 {
-                        C64::new(line[r * nd + d].re / n, 0.0)
+    /// Divide each control's equation by its reference.
+    relative: bool,
+    /// Solve again with no level below zero where one came out below.
+    constrained: bool,
+    /// What the published rule sets a negative level to, relative to the line's largest.
+    negative_floor: f64,
+}
+
+impl LevelRules {
+    /// The published solve, a negative level set to zero.
+    fn tikhonov(constant: f64) -> Self {
+        LevelRules {
+            constant,
+            relative: false,
+            constrained: false,
+            negative_floor: 0.0,
+        }
+    }
+}
+
+/// The system that gives the levels from the autospectra on every in-band line, and its
+/// regularized inverse.
+#[derive(Clone, Debug)]
+struct LevelSystem {
+    nc: usize,
+    nd: usize,
+    /// `A_kd = |H_kd|^2`, controls by drives per line.
+    a: Vec<f64>,
+    /// What each control's equation is multiplied by, controls per line: 1, or for the relative
+    /// fit the line's largest reference over the control's own. 0 leaves the equation out.
+    weights: Vec<f64>,
+    /// The damping of each drive, drives per line.
+    damping: Vec<f64>,
+    /// The regularized inverse, drives by controls per line; the weights are in it.
+    plus: Vec<f64>,
+}
+
+impl LevelSystem {
+    /// The system of the in-band frequency response `frf_band`; `reference` holds the in-band
+    /// reference autospectra, controls per line.
+    ///
+    /// `A_kd = |H_kd|^2` (Mayes and Rohe, Eq. 3); `S+ = (A^T A + c I)^-1 A^T` (their Eq. 4) with
+    /// `c = constant * max_d (A^T A)_dd` (their section 7.2), formed as
+    /// `V diag(s / (s^2 + c)) U^T` from the singular value decomposition after dropping singular
+    /// values at or below the numerical floor.
+    ///
+    /// For the relative fit `A` is the weighted matrix and the damping of drive `d` is
+    /// `constant * (A^T A)_dd`. With each column divided by its length that is one constant for all
+    /// again, so the same form serves. With no damping the columns are left as they are, so that a
+    /// system with many solutions gives the smallest levels.
+    fn new(
+        frf_band: &MatrixStack,
+        reference: &[f64],
+        rules: &LevelRules,
+    ) -> Result<Self, LawError> {
+        let (nb, nc, nd) = frf_band.dims();
+        let a: Vec<f64> = frf_band.data().iter().map(|h| h.norm_sqr()).collect();
+        let mut weights = vec![1.0; nb * nc];
+        if rules.relative {
+            for (w, t) in weights.chunks_mut(nc).zip(reference.chunks(nc)) {
+                let top = t.iter().copied().fold(0.0f64, f64::max);
+                for (w, t) in w.iter_mut().zip(t) {
+                    let over = top / t;
+                    *w = if *t > 0.0 && over.is_finite() {
+                        over
                     } else {
-                        C64::new(0.0, 0.0)
+                        0.0
                     };
                 }
             }
         }
-        unit = u;
-        &unit
-    } else {
-        a
-    };
-    let svd = linalg::svd(a_svd)?;
-    let k = svd.k();
-    let mut plus = vec![0.0; nb * nd * nc];
-    let mut constants = vec![0.0; nb * nd];
-    for i in 0..nb {
-        let line = a.line(i);
-        let c = if scaled {
-            for d in 0..nd {
-                let n = norms[i * nd + d];
-                constants[i * nd + d] = constant * n * n;
-            }
-            constant
-        } else {
-            let normal_max = (0..nd)
-                .map(|d| (0..nc).map(|r| line[r * nd + d].re.powi(2)).sum::<f64>())
-                .fold(0.0f64, f64::max);
-            let c = constant * normal_max;
-            constants[i * nd..(i + 1) * nd].fill(c);
-            c
-        };
-        let s = &svd.s[i * k..(i + 1) * k];
-        let smax = s.first().copied().unwrap_or(0.0);
-        let floor = nc.max(nd) as f64 * f64::EPSILON * smax;
-        let (u, v) = (svd.u.line(i), svd.v.line(i));
-        let out = &mut plus[i * nd * nc..(i + 1) * nd * nc];
-        for j in 0..k {
-            if s[j] <= floor || s[j] <= 0.0 {
-                continue;
-            }
-            let f = s[j] / (s[j] * s[j] + c);
-            for d in 0..nd {
-                let vd = v[d * k + j] * f;
-                for r in 0..nc {
-                    // A is real, so U diag V^T is real up to rounding.
-                    out[d * nc + r] += (vd * u[r * k + j].conj()).re;
-                }
-            }
+        let mut m = MatrixStack::zeros(nb, nc, nd);
+        for (i, x) in m.data_mut().iter_mut().enumerate() {
+            *x = C64::new(a[i] * weights[i / nd], 0.0);
         }
-        if scaled {
-            for d in 0..nd {
-                let n = norms[i * nd + d];
-                let back = if n > 0.0 { 1.0 / n } else { 0.0 };
-                for r in 0..nc {
-                    out[d * nc + r] *= back;
-                }
-            }
-        }
-    }
-    Ok((plus, constants))
-}
-
-/// The system the levels are solved from, on the in-band lines.
-struct System {
-    /// `nb` lines of `nc` by `nd`: `|H_kd|^2`, divided by the control's
-    /// reference autospectrum when weighted (zero where that is zero).
-    a: MatrixStack,
-    /// `nb * nc`: the right side, the reference autospectra, or 1 (0 where
-    /// the reference is zero) when weighted.
-    rhs: Vec<f64>,
-    /// `nb * nc`: the weight of each control's row (1 unweighted).
-    weight: Vec<f64>,
-    /// `S+`, and each drive's constant on each line (`nb * nd`).
-    plus: Vec<f64>,
-    constants: Vec<f64>,
-}
-
-fn system(
-    frf: &MatrixStack,
-    reference: &HermitianStack,
-    band: (usize, usize),
-    weighted: bool,
-    constant: f64,
-) -> Result<System, LawError> {
-    let frf_band = band_matrix(frf, band);
-    let (nb, nc, nd) = frf_band.dims();
-    let mut a = MatrixStack::zeros(nb, nc, nd);
-    let mut rhs = vec![0.0; nb * nc];
-    let mut weight = vec![1.0; nb * nc];
-    for i in 0..nb {
-        let t = autospectra(reference, band.0 + i);
-        for k in 0..nc {
-            if weighted {
-                // Hunter's step 2: the row and its target divided by the
-                // target; a control with no target takes no part.
-                weight[i * nc + k] = if t[k] > 0.0 { 1.0 / t[k] } else { 0.0 };
-                rhs[i * nc + k] = if t[k] > 0.0 { 1.0 } else { 0.0 };
-            } else {
-                rhs[i * nc + k] = t[k];
-            }
-        }
-    }
-    for (idx, (x, h)) in a.data_mut().iter_mut().zip(frf_band.data()).enumerate() {
-        let m = h.norm_sqr();
-        let row = idx / nd;
-        *x = C64::new(
-            if weighted {
-                let (i, k) = (row / nc, row % nc);
-                let t = reference.get(band.0 + i, k, k).re;
-                if t > 0.0 {
-                    m / t
-                } else {
-                    0.0
-                }
-            } else {
-                m
-            },
-            0.0,
-        );
-    }
-    let (plus, constants) = inverse_of(&a, constant, weighted)?;
-    Ok(System {
-        a,
-        rhs,
-        weight,
-        plus,
-        constants,
-    })
-}
-
-/// How a level the plain solve makes negative is treated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LevelSolve {
-    /// The minimizer of the same objective over levels of zero or more
-    /// (N. Hunter's refinement), by the active-set method.
-    NonNegative,
-    /// The published rule: set the negative ones to zero, keep the rest.
-    SetToZero,
-}
-
-/// How the independent levels are solved.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SolveOptions {
-    /// Divide each control's row and target by its target (N. Hunter's
-    /// refinement).
-    pub weighted: bool,
-    /// The treatment of negative levels.
-    pub solve: LevelSolve,
-    /// The Tikhonov constant: relative to each drive's own diagonal element
-    /// of `A^T A` when weighted, to the largest one otherwise.
-    pub regularization_constant: f64,
-    /// With [`LevelSolve::SetToZero`], a negative level is set to this
-    /// fraction of the line's largest.
-    pub negative_floor: f64,
-}
-
-impl SolveOptions {
-    /// The published form: unweighted, negative levels set to zero.
-    pub fn published(regularization_constant: f64, negative_floor: f64) -> Self {
-        SolveOptions {
-            weighted: false,
-            solve: LevelSolve::SetToZero,
-            regularization_constant,
-            negative_floor,
-        }
-    }
-}
-
-/// The result of [`nonnegative_least_squares`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct Nnls {
-    /// The minimizer, every entry zero or more.
-    pub x: Vec<f64>,
-    /// Least-squares subproblems solved.
-    pub iterations: usize,
-}
-
-/// The bound on the subproblems [`nonnegative_least_squares`] solves, per
-/// unknown: Lawson and Hanson's `3 n`.
-pub const NNLS_ITERATIONS_PER_UNKNOWN: usize = 3;
-
-/// The minimizer of `||M x - y||` over `x >= 0`, `M` `rows` by `cols`,
-/// row-major: Lawson and Hanson's active-set method ("Solving Least Squares
-/// Problems", 1974, chapter 23). From `x = 0`, the free variable with the
-/// largest positive pull `w = M^T (y - M x)` is freed; the least-squares
-/// solution over the free set, by Householder QR, is taken if every free
-/// entry is positive, otherwise the step toward it is cut where the first
-/// free entry reaches zero and that entry is fixed at zero. It stops when no
-/// fixed variable pulls by more than `10 eps ||M||_F ||y||`.
-///
-/// `None` if an entry of `M` or `y` is not finite or their norms overflow, if
-/// more than `3 * cols`
-/// subproblems are needed, if a subproblem's columns are dependent, or if a
-/// step toward a subproblem's solution is not finite: the caller then falls
-/// back to the published rule and counts it.
-/// Only arithmetic and square roots, in a fixed order, so the native law and
-/// the law file take the same steps.
-pub fn nonnegative_least_squares(m: &[f64], y: &[f64], rows: usize, cols: usize) -> Option<Nnls> {
-    if !m.iter().chain(y).all(|v| v.is_finite()) {
-        return None;
-    }
-    let mut x = vec![0.0; cols];
-    let mut free = vec![false; cols];
-    let norm_m = m.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let norm_y = y.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let tol = 10.0 * f64::EPSILON * norm_m * norm_y;
-    if !tol.is_finite() {
-        // The norms overflow: every pull would fall below the tolerance and
-        // the zero levels would be returned as if they were the minimizer.
-        return None;
-    }
-    let bound = NNLS_ITERATIONS_PER_UNKNOWN * cols;
-    let mut iterations = 0usize;
-    let mut w = vec![0.0; cols];
-    loop {
-        pull(m, y, &x, rows, cols, &mut w);
-        let mut best: Option<usize> = None;
-        for j in 0..cols {
-            if !free[j] && w[j] > tol && best.is_none_or(|b| w[j] > w[b]) {
-                best = Some(j);
-            }
-        }
-        let Some(j) = best else {
-            return Some(Nnls { x, iterations });
-        };
-        free[j] = true;
-        loop {
-            iterations += 1;
-            if iterations > bound {
-                return None;
-            }
-            let z = subset_least_squares(m, y, rows, cols, &free)?;
-            if (0..cols).all(|p| !free[p] || z[p] > 0.0) {
-                x = z;
-                break;
-            }
-            // Step toward z as far as the first free entry reaching zero.
-            let mut alpha = f64::INFINITY;
-            let mut first = 0;
-            for p in 0..cols {
-                if free[p] && z[p] <= 0.0 {
-                    let a = x[p] / (x[p] - z[p]);
-                    if a < alpha {
-                        alpha = a;
-                        first = p;
+        let mut length = vec![1.0; nb * nd];
+        if rules.relative && rules.constant > 0.0 {
+            for i in 0..nb {
+                let line = m.line_mut(i);
+                for d in 0..nd {
+                    let l = (0..nc)
+                        .map(|r| line[r * nd + d].re.powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    length[i * nd + d] = l;
+                    if l > 0.0 {
+                        for r in 0..nc {
+                            line[r * nd + d] /= l;
+                        }
                     }
                 }
             }
-            if !alpha.is_finite() {
-                return None;
-            }
-            for p in 0..cols {
-                if free[p] {
-                    x[p] += alpha * (z[p] - x[p]);
+        }
+        let svd = linalg::svd(&m)?;
+        let k = svd.k();
+        let mut plus = vec![0.0; nb * nd * nc];
+        let mut damping = vec![0.0; nb * nd];
+        for i in 0..nb {
+            let line = m.line(i);
+            let normal_max = (0..nd)
+                .map(|d| (0..nc).map(|r| line[r * nd + d].re.powi(2)).sum::<f64>())
+                .fold(0.0f64, f64::max);
+            let c = rules.constant * normal_max;
+            let s = &svd.s[i * k..(i + 1) * k];
+            let smax = s.first().copied().unwrap_or(0.0);
+            let floor = nc.max(nd) as f64 * f64::EPSILON * smax;
+            let (u, v) = (svd.u.line(i), svd.v.line(i));
+            let out = &mut plus[i * nd * nc..(i + 1) * nd * nc];
+            for j in 0..k {
+                if s[j] <= floor || s[j] <= 0.0 {
+                    continue;
+                }
+                let f = s[j] / (s[j] * s[j] + c);
+                for d in 0..nd {
+                    let vd = v[d * k + j] * f;
+                    for r in 0..nc {
+                        // A is real, so U diag V^T is real up to rounding.
+                        out[d * nc + r] += (vd * u[r * k + j].conj()).re;
+                    }
                 }
             }
-            x[first] = 0.0;
-            for p in 0..cols {
-                if free[p] && x[p] <= 0.0 {
-                    x[p] = 0.0;
-                    free[p] = false;
+            for d in 0..nd {
+                let l = length[i * nd + d];
+                damping[i * nd + d] = c * l * l;
+                if rules.relative {
+                    for r in 0..nc {
+                        let x = &mut out[d * nc + r];
+                        *x = if l > 0.0 {
+                            *x * weights[i * nc + r] / l
+                        } else {
+                            0.0
+                        };
+                    }
                 }
             }
-            if !free.iter().any(|&f| f) {
-                break;
-            }
         }
+        Ok(LevelSystem {
+            nc,
+            nd,
+            a,
+            weights,
+            damping,
+            plus,
+        })
     }
-}
 
-/// `w = M^T (y - M x)`.
-fn pull(m: &[f64], y: &[f64], x: &[f64], rows: usize, cols: usize, w: &mut [f64]) {
-    w.fill(0.0);
-    for r in 0..rows {
-        let mut res = y[r];
-        for c in 0..cols {
-            res -= m[r * cols + c] * x[c];
-        }
-        for c in 0..cols {
-            w[c] += m[r * cols + c] * res;
-        }
+    /// `S+ y` on in-band line `i`.
+    fn apply(&self, i: usize, y: &[f64], out: &mut [f64]) {
+        let per = self.nd * self.nc;
+        apply(&self.plus[i * per..(i + 1) * per], y, self.nd, self.nc, out);
     }
-}
 
-/// The least-squares solution over the columns marked `free` (zero
-/// elsewhere), by Householder QR. `None` if those columns are dependent to
-/// rounding.
-fn subset_least_squares(
-    m: &[f64],
-    y: &[f64],
-    rows: usize,
-    cols: usize,
-    free: &[bool],
-) -> Option<Vec<f64>> {
-    let idx: Vec<usize> = (0..cols).filter(|&c| free[c]).collect();
-    let p = idx.len();
-    if p > rows {
-        return None;
-    }
-    // Column-major copy of the free columns.
-    let mut q = vec![0.0; rows * p];
-    for (j, &c) in idx.iter().enumerate() {
-        for r in 0..rows {
-            q[j * rows + r] = m[r * cols + c];
+    /// The levels at or above zero that make the damped error least on in-band line `i`: from the
+    /// levels `from`, the change whose response is `change`. `unbounded` is the answer without the
+    /// bound.
+    fn constrained(
+        &self,
+        i: usize,
+        from: &[f64],
+        change: &[f64],
+        unbounded: &[f64],
+    ) -> Option<Vec<f64>> {
+        let (nc, nd) = (self.nc, self.nd);
+        let a = &self.a[i * nc * nd..(i + 1) * nc * nd];
+        let weights = &self.weights[i * nc..(i + 1) * nc];
+        let damping = &self.damping[i * nd..(i + 1) * nd];
+        // The damping as rows of its own below the equations.
+        let rows = nc + nd;
+        let mut columns = vec![0.0; rows * nd];
+        let mut rhs = vec![0.0; rows];
+        for r in 0..nc {
+            let now: f64 = (0..nd).map(|d| a[r * nd + d] * from[d]).sum();
+            rhs[r] = weights[r] * (now + change[r]);
         }
-    }
-    let mut b = y.to_vec();
-    let mut diag = vec![0.0; p];
-    for k in 0..p {
-        let col = &q[k * rows..(k + 1) * rows];
-        let norm = col[k..].iter().map(|v| v * v).sum::<f64>().sqrt();
-        if norm == 0.0 {
-            return None;
-        }
-        let alpha = if col[k] >= 0.0 { -norm } else { norm };
-        let mut v = col[k..].to_vec();
-        v[0] -= alpha;
-        let vv = v.iter().map(|t| t * t).sum::<f64>();
-        if vv == 0.0 {
-            return None;
-        }
-        for j in (k + 1)..p {
-            let cj = &mut q[j * rows + k..(j + 1) * rows];
-            let s = v.iter().zip(cj.iter()).map(|(a, b)| a * b).sum::<f64>();
-            let f = 2.0 * s / vv;
-            for (t, a) in cj.iter_mut().zip(&v) {
-                *t -= f * a;
-            }
-        }
-        let s = v.iter().zip(&b[k..]).map(|(a, b)| a * b).sum::<f64>();
-        let f = 2.0 * s / vv;
-        for (t, a) in b[k..].iter_mut().zip(&v) {
-            *t -= f * a;
-        }
-        diag[k] = alpha;
-    }
-    let top = diag.iter().fold(0.0f64, |a, d| a.max(d.abs()));
-    if diag
-        .iter()
-        .any(|d| d.abs() <= rows.max(p) as f64 * f64::EPSILON * top)
-    {
-        return None;
-    }
-    // Back substitution: R holds diag on its diagonal, q above it.
-    let mut z = vec![0.0; p];
-    for k in (0..p).rev() {
-        let mut t = b[k];
-        for j in (k + 1)..p {
-            t -= q[j * rows + k] * z[j];
-        }
-        z[k] = t / diag[k];
-    }
-    let mut out = vec![0.0; cols];
-    for (j, &c) in idx.iter().enumerate() {
-        out[c] = z[j];
-    }
-    Some(out)
-}
-
-/// What one line's solve did.
-#[derive(Clone, Copy, Debug, Default)]
-struct LineSolve {
-    /// Levels of the plain solve below zero.
-    negative: usize,
-    /// Levels the non-negative solve held at zero.
-    held: usize,
-    /// The non-negative solve did not finish and the published rule was used.
-    fallback: bool,
-}
-
-/// One line's levels: `g` holds the unconstrained minimizer of
-/// `||A g - b||^2 + sum_d c_d (g_d - prior_d)^2` on entry and the levels on return.
-/// The plain levels' negatives are counted; with the non-negative solve and
-/// any negative, `g` is the minimizer over `g >= 0` (`b` given by `rhs`),
-/// otherwise the published rule applies.
-#[allow(clippy::too_many_arguments)]
-fn settle_line(
-    g: &mut [f64],
-    a: &[C64],
-    b: &[f64],
-    prior: &[f64],
-    c: &[f64],
-    nc: usize,
-    nd: usize,
-    opts: &SolveOptions,
-) -> LineSolve {
-    let negative = g.iter().filter(|v| **v < 0.0).count();
-    if negative == 0 || opts.solve == LevelSolve::SetToZero {
-        negative_rule(g, opts.negative_floor);
-        return LineSolve {
-            negative,
-            ..LineSolve::default()
-        };
-    }
-    // [A; diag(sqrt(c))] g ~ [b; diag(sqrt(c)) prior].
-    let rows = nc + nd;
-    let mut m = vec![0.0; rows * nd];
-    let mut y = vec![0.0; rows];
-    for k in 0..nc {
         for d in 0..nd {
-            m[k * nd + d] = a[k * nd + d].re;
-        }
-        y[k] = b[k];
-    }
-    for d in 0..nd {
-        let rc = c[d].sqrt();
-        m[(nc + d) * nd + d] = rc;
-        y[nc + d] = rc * prior[d];
-    }
-    match nonnegative_least_squares(&m, &y, rows, nd) {
-        Some(sol) => {
-            g.copy_from_slice(&sol.x);
-            LineSolve {
-                negative,
-                held: sol.x.iter().filter(|v| **v == 0.0).count(),
-                fallback: false,
+            for r in 0..nc {
+                columns[d * rows + r] = weights[r] * a[r * nd + d];
             }
+            columns[d * rows + nc + d] = damping[d].sqrt();
+            rhs[nc + d] = damping[d].sqrt() * from[d];
         }
-        None => {
-            negative_rule(g, 0.0);
-            LineSolve {
-                negative,
-                held: 0,
-                fallback: true,
-            }
-        }
+        nonneg_least_squares(&columns, &rhs, unbounded)
+            .ok()
+            .map(|s| s.x)
     }
+}
+
+/// What was done about negative levels on one line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Negatives {
+    /// Levels below zero in the solve without the bound.
+    solved: usize,
+    /// Levels the constrained solve left at zero.
+    at_zero: usize,
+    /// The constrained solve had no answer.
+    failed: bool,
+}
+
+/// Bring the solved levels `g` of in-band line `i` to zero or above: by the constrained solve when
+/// it is on and any is below, else by the published rule. `from` and `change` are what `g` was
+/// solved from (see [`LevelSystem::constrained`]).
+fn bound_levels(
+    system: &LevelSystem,
+    rules: &LevelRules,
+    i: usize,
+    from: &[f64],
+    change: &[f64],
+    g: &mut [f64],
+) -> Negatives {
+    let mut out = Negatives {
+        solved: g.iter().filter(|v| **v < 0.0).count(),
+        ..Negatives::default()
+    };
+    if out.solved == 0 {
+        return out;
+    }
+    if rules.constrained {
+        if let Some(x) = system.constrained(i, from, change, g) {
+            out.at_zero = x.iter().filter(|v| **v == 0.0).count();
+            g.copy_from_slice(&x);
+            return out;
+        }
+        out.failed = true;
+    }
+    negative_rule(g, rules.negative_floor);
+    out
+}
+
+/// The reference autospectra of the in-band lines, negatives read as zero, controls per line.
+fn band_autospectra(reference: &HermitianStack, band: (usize, usize)) -> Vec<f64> {
+    (band.0..band.1)
+        .flat_map(|l| autospectra(reference, l))
+        .collect()
 }
 
 /// `S+ y` on one line: `plus` is `nd` by `nc`.
@@ -871,24 +511,16 @@ fn check_dims(
 pub struct IndependentLevels {
     /// Drive autospectra, `lines * drives`, line-major; zero outside the band.
     pub levels: Vec<f64>,
-    /// Per line, how many drives' levels the plain (unconstrained) solve made
-    /// negative; zero outside the band.
+    /// Per line, how many drives' solved levels were negative and were set by
+    /// the negative rule; zero outside the band.
     pub negative: Vec<f64>,
-    /// Per line, how many levels the non-negative solve held at zero.
-    pub held_at_zero: Vec<f64>,
-    /// Per line, 1 where the line was found exact (independent drives meet
-    /// the autospectra; nearly independent reference only), else 0.
-    pub exact: Vec<f64>,
-    /// Lines where the non-negative solve did not finish and the published
-    /// rule was used.
-    pub fallbacks: usize,
 }
 
 /// The independent drive levels for `reference` through `frf` on the lines
-/// of `band`, in the published form: per line `g = S+ r` with `r` the
-/// reference autospectra and `S+` the regularized inverse of the squared
-/// magnitudes of `frf` (Mayes and Rohe, Eqs. 3 to 5), each negative level set
-/// to `negative_floor` times the line's largest (0: zero).
+/// of `band`: per line `g = S+ r` with `r` the reference autospectra and `S+`
+/// the regularized inverse of the squared magnitudes of `frf` (Mayes and
+/// Rohe, Eqs. 3 to 5), each negative level set to `negative_floor` times the
+/// line's largest (0: zero).
 pub fn independent_levels(
     frf: &MatrixStack,
     reference: &HermitianStack,
@@ -896,84 +528,48 @@ pub fn independent_levels(
     regularization_constant: f64,
     negative_floor: f64,
 ) -> Result<IndependentLevels, LawError> {
-    independent_levels_with(
-        frf,
-        reference,
-        band,
-        &SolveOptions::published(regularization_constant, negative_floor),
-    )
-}
-
-/// The independent drive levels solved as `opts` says: the system weighted
-/// by the targets or not, negative levels set to zero or the non-negative
-/// minimizer of the same objective.
-pub fn independent_levels_with(
-    frf: &MatrixStack,
-    reference: &HermitianStack,
-    band: (usize, usize),
-    opts: &SolveOptions,
-) -> Result<IndependentLevels, LawError> {
     check_dims(frf, reference, band)?;
-    let sys = system(
-        frf,
-        reference,
-        band,
-        opts.weighted,
-        opts.regularization_constant,
-    )?;
-    Ok(levels_from(&sys, frf.dims(), band, opts))
+    let rules = LevelRules {
+        negative_floor,
+        ..LevelRules::tikhonov(regularization_constant)
+    };
+    let specified = band_autospectra(reference, band);
+    let system = LevelSystem::new(&band_matrix(frf, band), &specified, &rules)?;
+    let (levels, negatives) = first_levels(&system, &specified, &rules);
+    let (lines, _, nd) = frf.dims();
+    let mut out = IndependentLevels {
+        levels: vec![0.0; lines * nd],
+        negative: vec![0.0; lines],
+    };
+    out.levels[band.0 * nd..band.1 * nd].copy_from_slice(&levels);
+    for (o, n) in out.negative[band.0..].iter_mut().zip(&negatives) {
+        *o = n.solved as f64;
+    }
+    Ok(out)
 }
 
-/// The squared-magnitude matrix of `frf` on the lines of `band`, each
-/// control's row divided by its reference autospectrum when `weighted` (zero
-/// where that is zero): `nb` lines of controls by drives, real parts.
-pub fn squared_magnitudes(
-    frf: &MatrixStack,
-    reference: &HermitianStack,
-    band: (usize, usize),
-    weighted: bool,
-) -> Result<MatrixStack, LawError> {
-    check_dims(frf, reference, band)?;
-    Ok(system(frf, reference, band, weighted, 0.0)?.a)
-}
-
-fn levels_from(
-    sys: &System,
-    (lines, nc, nd): (usize, usize, usize),
-    band: (usize, usize),
-    opts: &SolveOptions,
-) -> IndependentLevels {
-    let mut levels = vec![0.0; lines * nd];
-    let mut negative = vec![0.0; lines];
-    let mut held_at_zero = vec![0.0; lines];
-    let mut fallbacks = 0;
-    let prior = vec![0.0; nd];
-    for (i, line) in (band.0..band.1).enumerate() {
-        let r = &sys.rhs[i * nc..(i + 1) * nc];
-        let g = &mut levels[line * nd..(line + 1) * nd];
-        // Mayes and Rohe, Eq. 5: |v|^2 = S+ |x|^2.
-        apply(&sys.plus[i * nd * nc..(i + 1) * nd * nc], r, nd, nc, g);
-        let out = settle_line(
-            g,
-            sys.a.line(i),
-            r,
-            &prior,
-            &sys.constants[i * nd..(i + 1) * nd],
-            nc,
-            nd,
-            opts,
-        );
-        negative[line] = out.negative as f64;
-        held_at_zero[line] = out.held as f64;
-        fallbacks += out.fallback as usize;
-    }
-    IndependentLevels {
-        levels,
-        negative,
-        held_at_zero,
-        exact: vec![0.0; lines],
-        fallbacks,
-    }
+/// The levels for the autospectra `specified` (Mayes and Rohe, Eq. 5: `|v|^2 = S+ |x|^2`), drives
+/// per in-band line, and what was done about negative ones.
+fn first_levels(
+    system: &LevelSystem,
+    specified: &[f64],
+    rules: &LevelRules,
+) -> (Vec<f64>, Vec<Negatives>) {
+    let (nc, nd) = (system.nc, system.nd);
+    let nb = specified.len() / nc;
+    let mut levels = vec![0.0; nb * nd];
+    let none = vec![0.0; nd];
+    let negatives = over_line_chunks(&mut levels, nd, nb, |first, chunk| {
+        let mut out = Vec::new();
+        for (k, g) in chunk.chunks_mut(nd).enumerate() {
+            let i = first + k;
+            let t = &specified[i * nc..(i + 1) * nc];
+            system.apply(i, t, g);
+            out.push(bound_levels(system, rules, i, &none, t, g));
+        }
+        out
+    });
+    (levels, negatives.concat())
 }
 
 /// The diagonal drive of `levels` (`lines * drives`).
@@ -1006,77 +602,33 @@ pub fn nearly_independent_reference(
     band: (usize, usize),
     regularization_constant: f64,
 ) -> Result<(HermitianStack, IndependentLevels), LawError> {
-    nearly_independent_reference_with(
+    let levels = independent_levels(frf, reference, band, regularization_constant, 0.0)?;
+    let nd = frf.cols();
+    let target = rescaled_response(
         frf,
         reference,
         band,
-        &SolveOptions::published(regularization_constant, 0.0),
-        0.0,
-    )
+        &levels.levels[band.0 * nd..band.1 * nd],
+    );
+    Ok((target, levels))
 }
 
-/// The nearly independent reference with the trial levels solved as `opts`
-/// says, and N. Hunter's exactness test when `exact_tolerance > 0`: where the
-/// plain least-squares levels with no regularization are all zero or more and
-/// leave a residual at most `exact_tolerance` of the right side, relative,
-/// those are the line's levels and the line is marked exact.
-pub fn nearly_independent_reference_with(
+/// The response that the independent levels `levels` (drives per in-band line) would produce, with
+/// its autospectra brought to the reference's.
+fn rescaled_response(
     frf: &MatrixStack,
     reference: &HermitianStack,
     band: (usize, usize),
-    opts: &SolveOptions,
-    exact_tolerance: f64,
-) -> Result<(HermitianStack, IndependentLevels), LawError> {
-    let opts = SolveOptions {
-        negative_floor: 0.0,
-        ..*opts
-    };
-    check_dims(frf, reference, band)?;
-    let sys = system(
-        frf,
-        reference,
-        band,
-        opts.weighted,
-        opts.regularization_constant,
-    )?;
-    let mut levels = levels_from(&sys, frf.dims(), band, &opts);
+    levels: &[f64],
+) -> HermitianStack {
     let (lines, nc, nd) = frf.dims();
-    if exact_tolerance > 0.0 {
-        let (plain, _) = inverse_of(&sys.a, 0.0, false)?;
-        let mut s = vec![0.0; nd];
-        for (i, line) in (band.0..band.1).enumerate() {
-            let r = &sys.rhs[i * nc..(i + 1) * nc];
-            let norm = r.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if norm <= 0.0 {
-                continue;
-            }
-            apply(&plain[i * nd * nc..(i + 1) * nd * nc], r, nd, nc, &mut s);
-            if s.iter().any(|v| *v < 0.0) {
-                continue;
-            }
-            let a = sys.a.line(i);
-            let mut res = 0.0;
-            for k in 0..nc {
-                let mut e = -r[k];
-                for d in 0..nd {
-                    e += a[k * nd + d].re * s[d];
-                }
-                res += e * e;
-            }
-            if res.sqrt() <= exact_tolerance * norm {
-                levels.levels[line * nd..(line + 1) * nd].copy_from_slice(&s);
-                levels.held_at_zero[line] = 0.0;
-                levels.exact[line] = 1.0;
-            }
-        }
-    }
     let mut target = HermitianStack::zeros(lines, nc);
     let per = HermitianStack::packed_len(nc);
     let mut b = vec![ZERO; nc * nd];
     let mut trial = vec![ZERO; per];
     for line in band.0..band.1 {
         let h = frf.line(line);
-        let g = &levels.levels[line * nd..(line + 1) * nd];
+        let g = &levels[(line - band.0) * nd..(line - band.0 + 1) * nd];
         for r in 0..nc {
             for d in 0..nd {
                 b[r * nd + d] = h[r * nd + d] * g[d].sqrt();
@@ -1103,7 +655,7 @@ pub fn nearly_independent_reference_with(
             }
         }
     }
-    Ok((target, levels))
+    target
 }
 
 // ---------------------------------------------------------------------------
@@ -1114,154 +666,17 @@ fn regularization_constant_param() -> ParamDecl {
     ParamDecl {
         key: "regularization_constant",
         label: "Regularization constant",
-        help: "The Tikhonov constant of the independent-drive solve. With the weighting by \
-               the target it multiplies each drive's own diagonal element of the weighted \
-               normal matrix of squared frequency-response magnitudes on each line \
-               (Marquardt's scaling); with no weighting, the largest diagonal element, as \
-               published. 0.01 is the published value; 0 solves by the plain pseudo-inverse.",
+        help: "The Tikhonov constant of the independent-drive solve, relative to the largest \
+               diagonal element of the normal matrix of squared frequency-response \
+               magnitudes on each line, or to each drive's own element when errors are fitted \
+               relative to the reference. 0.01 is the published value; 0 solves by the plain \
+               pseudo-inverse.",
         kind: ParamKindDecl::Number {
             unit: "",
             min: 0.0,
             max: 1.0,
             step: 1e-3,
             default: 0.01,
-        },
-    }
-}
-
-const SOLVES: &[&str] = &["nonnegative", "set_to_zero"];
-const SOLVE_WEIGHTINGS: &[&str] = &["target", "none"];
-
-fn level_solve(choice: &str) -> Result<LevelSolve, LawError> {
-    match choice {
-        "nonnegative" => Ok(LevelSolve::NonNegative),
-        "set_to_zero" => Ok(LevelSolve::SetToZero),
-        other => Err(LawError(format!(
-            "solve `{other}` is not one of {}",
-            SOLVES.join(", ")
-        ))),
-    }
-}
-
-fn solve_weighting(choice: &str) -> Result<bool, LawError> {
-    match choice {
-        "target" => Ok(true),
-        "none" => Ok(false),
-        other => Err(LawError(format!(
-            "solve weighting `{other}` is not one of {}",
-            SOLVE_WEIGHTINGS.join(", ")
-        ))),
-    }
-}
-
-fn solve_param() -> ParamDecl {
-    ParamDecl {
-        key: "solve",
-        label: "Level solve",
-        help: "Where the plain solve gives a drive a negative level: nonnegative (the default, \
-               N. Hunter's refinement) solves the same problem again over levels of zero or \
-               more; set_to_zero is the published rule, the negative levels set to zero and \
-               the rest kept.",
-        kind: ParamKindDecl::Choice {
-            options: SOLVES,
-            default: "nonnegative",
-        },
-    }
-}
-
-/// `solve_weighting`: `none` by default in `independent`, `target` in
-/// `nearly_independent` (Choice 21).
-fn solve_weighting_param(default: &'static str) -> ParamDecl {
-    let help = if default == "target" {
-        "target (the default, N. Hunter's refinement) divides each control's row of the \
-         squared-magnitude system and its target by that target, so each control's error \
-         counts in proportion to its own level and a control with no target on a line \
-         takes no part there; none is the published, unweighted solve. Unlike the \
-         shared error weighting, it changes the result on a square system too."
-    } else {
-        "none (the default) is the published, unweighted solve; target (N. Hunter's \
-         refinement) divides each control's row of the squared-magnitude system and its \
-         target by that target, so each control's error counts in proportion to its own \
-         level and a control with no target on a line takes no part there. Caution: the \
-         solved levels are the drive played, and where the targets cannot all be met the \
-         weighted solve settles low."
-    };
-    ParamDecl {
-        key: "solve_weighting",
-        label: "Solve weighting",
-        help,
-        kind: ParamKindDecl::Choice {
-            options: SOLVE_WEIGHTINGS,
-            default,
-        },
-    }
-}
-
-fn diag_held() -> DiagDecl {
-    DiagDecl {
-        key: "held_at_zero",
-        label: "Levels held at zero",
-        unit: "",
-        help: "How many drive levels the non-negative solve held at zero on each line. 0 with \
-               the set-to-zero solve and out of band.",
-        kind: DiagKind::PerLine,
-    }
-}
-
-fn diag_fallbacks() -> DiagDecl {
-    DiagDecl {
-        key: "solve_fallbacks",
-        label: "Solve fallbacks",
-        unit: "",
-        help: "Lines where the non-negative solve did not finish within its bound (3 \
-               subproblems per drive) and the published set-to-zero rule was used instead.",
-        kind: DiagKind::Scalar,
-    }
-}
-
-const LOOP_FORMS: &[&str] = &["closed", "open"];
-
-/// `true` for the open form.
-fn loop_form(choice: &str) -> Result<bool, LawError> {
-    match choice {
-        "closed" => Ok(false),
-        "open" => Ok(true),
-        other => Err(LawError(format!(
-            "loop `{other}` is not one of {}",
-            LOOP_FORMS.join(", ")
-        ))),
-    }
-}
-
-fn level_set_param() -> ParamDecl {
-    ParamDecl {
-        key: "level_set",
-        label: "Level set",
-        help: "On (the default, N. Hunter's refinement): on each line that is not exact, the \
-               first drive is scaled by one number, the sum of the target autospectra over the \
-               sum of the autospectra the frequency response predicts for it, so the total \
-               predicted power equals the total specified. In the closed loop it sets only the \
-               first drive's level; the loop then sets the level from the response. Off is the \
-               published form.",
-        kind: ParamKindDecl::Toggle(true),
-    }
-}
-
-fn loop_param() -> ParamDecl {
-    ParamDecl {
-        key: "loop",
-        label: "Loop",
-        help: "closed (the default): the default law's closed loop holds the reference, \
-               correcting from the response every loop. open: N. Hunter's law as his note \
-               runs it; on every call the law returns its own drive for the frequency response \
-               it is handed (the diagonal drive on an exact line, otherwise the inverse of the \
-               reference, scaled by the level set when that is on) and does not read the \
-               response. The open form does not correct from the response, so its error is \
-               whatever the model's error is; the core's level, limits, ceilings and aborts act \
-               on it as on any law.",
-        kind: ParamKindDecl::Choice {
-            options: LOOP_FORMS,
-            default: "closed",
         },
     }
 }
@@ -1294,25 +709,161 @@ fn independent_convergence_param() -> ParamDecl {
     }
 }
 
+fn relative_fit_param(default: bool, help: &'static str) -> ParamDecl {
+    ParamDecl {
+        key: "relative_fit",
+        label: "Fit relative to the reference",
+        help,
+        kind: ParamKindDecl::Toggle(default),
+    }
+}
+
+fn constrained_levels_param(default: bool) -> ParamDecl {
+    ParamDecl {
+        key: "constrained_levels",
+        label: "Solve with no level below zero",
+        help: "Where a drive level is solved below zero, solves the line again with every level \
+               held at zero or above, so the others make up for it. Off, the level is set and \
+               the others stay as they were solved, as published.",
+        kind: ParamKindDecl::Toggle(default),
+    }
+}
+
 fn diag_negative() -> DiagDecl {
     DiagDecl {
         key: "negative_levels",
         label: "Negative drive levels",
         unit: "",
         help: "How many drives' solved autospectra were below zero on each line, counted \
-               before the negative rule and the change limit. At the seed a count marks a line \
-               where independent drives cannot meet the reference autospectra. On later loops \
-               it also counts a step that overshoots below zero, and a counted level may still \
-               be played above zero where the fall limit holds it. 0 out of band.",
+               before the constrained solve or the published rule, and before the change limit. At \
+               the seed a count marks a line where independent drives cannot meet the reference \
+               autospectra. On later loops it also counts a step that overshoots below zero, and a \
+               counted level may still be played above zero where the fall limit holds it. 0 out \
+               of band.",
         kind: DiagKind::PerLine,
     }
 }
 
-fn negative_values(negative: &[f64]) -> DiagnosticValue {
-    DiagnosticValue {
-        key: "negative_levels".into(),
-        data: DiagnosticData::PerLine(negative.to_vec()),
+fn diag_at_zero() -> DiagDecl {
+    DiagDecl {
+        key: "levels_at_zero",
+        label: "Drives off after the solve",
+        unit: "",
+        help: "How many drives the constrained solve left at zero on each line. On such a line \
+               independent drives cannot meet the reference autospectra.",
+        kind: DiagKind::PerLine,
     }
+}
+
+fn diag_unsolved() -> DiagDecl {
+    DiagDecl {
+        key: "unsolved_lines",
+        label: "Lines the constrained solve gave up",
+        unit: "",
+        help: "Counts the lines with numbers too large or too ill-placed for that solve. A \
+               negative level on them became zero, or the negative level floor.",
+        kind: DiagKind::Scalar,
+    }
+}
+
+fn value(key: &str, data: DiagnosticData) -> DiagnosticValue {
+    DiagnosticValue {
+        key: key.into(),
+        data,
+    }
+}
+
+/// The in-band values `v` on the whole grid, `outside` elsewhere.
+fn on_grid(
+    lines: usize,
+    band: (usize, usize),
+    outside: f64,
+    v: impl Iterator<Item = f64>,
+) -> DiagnosticData {
+    let mut out = vec![outside; lines];
+    for (o, v) in out[band.0..band.1].iter_mut().zip(v) {
+        *o = v;
+    }
+    DiagnosticData::PerLine(out)
+}
+
+/// `negative_levels`, `levels_at_zero` and `unsolved_lines`.
+fn negative_values(
+    lines: usize,
+    band: (usize, usize),
+    negatives: &[Negatives],
+) -> [DiagnosticValue; 3] {
+    let count = |f: &dyn Fn(&Negatives) -> usize| {
+        on_grid(lines, band, 0.0, negatives.iter().map(|n| f(n) as f64))
+    };
+    let unsolved = negatives.iter().filter(|n| n.failed).count();
+    [
+        value("negative_levels", count(&|n| n.solved)),
+        value("levels_at_zero", count(&|n| n.at_zero)),
+        value("unsolved_lines", DiagnosticData::Scalar(unsolved as f64)),
+    ]
+}
+
+fn check_range(key: &str, v: f64, lo: f64, hi: f64) -> Result<(), LawError> {
+    if v.is_finite() && v >= lo && v <= hi {
+        Ok(())
+    } else {
+        Err(LawError(format!(
+            "parameter `{key}` must be in [{lo}, {hi}], got {v}"
+        )))
+    }
+}
+
+/// Refuse a frequency response of the wrong size, and one with a value in the band that is not
+/// finite.
+fn check_frf(setup: &MimoSetup, frf: &MatrixStack) -> Result<(), LawError> {
+    let (lines, nc, nd) = (setup.lines, setup.controls, setup.drives);
+    if frf.dims() != (lines, nc, nd) {
+        return Err(LawError(format!(
+            "the frequency response is {:?}, expected ({lines}, {nc}, {nd})",
+            frf.dims()
+        )));
+    }
+    let bad = in_band(setup, frf)
+        .iter()
+        .position(|h| !(h.re.is_finite() && h.im.is_finite()));
+    if let Some(i) = bad {
+        return Err(LawError(format!(
+            "the frequency response has a value that is not finite on line {}",
+            setup.band.0 + i / (nc * nd)
+        )));
+    }
+    Ok(())
+}
+
+/// The in-band lines of `frf`.
+fn in_band<'a>(setup: &MimoSetup, frf: &'a MatrixStack) -> &'a [C64] {
+    let per = setup.controls * setup.drives;
+    &frf.data()[setup.band.0 * per..setup.band.1 * per]
+}
+
+/// Refuse a response of the wrong size, and one with an autospectrum in the band that is not a
+/// finite number.
+fn check_response(setup: &MimoSetup, response: &HermitianStack) -> Result<(), LawError> {
+    let (lines, nc) = (setup.lines, setup.controls);
+    if (response.lines(), response.n()) != (lines, nc) {
+        return Err(LawError(format!(
+            "the response is {} lines by {}, expected {lines} by {nc}",
+            response.lines(),
+            response.n()
+        )));
+    }
+    for line in setup.band.0..setup.band.1 {
+        for c in 0..nc {
+            if !response.get(line, c, c).re.is_finite() {
+                return Err(LawError(format!(
+                    "the response of control {} is not a finite number on line {line}",
+                    c + 1
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1322,8 +873,7 @@ fn negative_values(negative: &[f64]) -> DiagnosticValue {
 /// The settings of [`IndependentDrivesLaw`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct IndependentConfig {
-    /// The Tikhonov constant: relative to each drive's own diagonal element
-    /// of `A^T A` when weighted, to the largest one otherwise.
+    /// The Tikhonov constant relative to the largest diagonal of `A^T A`.
     pub regularization_constant: f64,
     /// A negative level is set to this fraction of the line's largest.
     pub negative_floor: f64,
@@ -1334,12 +884,10 @@ pub struct IndependentConfig {
     /// The fraction of the Eq. 6 step applied: 1, the default, is the
     /// published whole step.
     pub convergence: f64,
-    /// Weight each control's row by its target (N. Hunter's refinement); off
-    /// by default in this law (Choice 21).
-    pub weighted: bool,
-    /// Negative levels: the non-negative solve (N. Hunter's refinement) or
-    /// the published set-to-zero rule.
-    pub solve: LevelSolve,
+    /// Divide each control's equation by its reference.
+    pub relative_fit: bool,
+    /// Solve again with no level below zero where one came out below.
+    pub constrained_levels: bool,
 }
 
 impl Default for IndependentConfig {
@@ -1350,8 +898,8 @@ impl Default for IndependentConfig {
             limit_up_percent: 100.0,
             limit_down_percent: 67.0,
             convergence: 1.0,
-            weighted: false,
-            solve: LevelSolve::NonNegative,
+            relative_fit: false,
+            constrained_levels: true,
         }
     }
 }
@@ -1365,42 +913,33 @@ impl IndependentConfig {
             "limit_up_percent" => self.limit_up_percent = v.number(key)?,
             "limit_down_percent" => self.limit_down_percent = v.number(key)?,
             "convergence" => self.convergence = v.number(key)?,
-            "solve" => self.solve = level_solve(v.choice(key)?)?,
-            "solve_weighting" => self.weighted = solve_weighting(v.choice(key)?)?,
+            "relative_fit" => self.relative_fit = v.toggle(key)?,
+            "constrained_levels" => self.constrained_levels = v.toggle(key)?,
             other => return Err(LawError(format!("parameter `{other}` is not declared"))),
         }
         Ok(())
     }
 
-    fn options(&self) -> SolveOptions {
-        SolveOptions {
-            weighted: self.weighted,
-            solve: self.solve,
-            regularization_constant: self.regularization_constant,
-            negative_floor: self.negative_floor,
-        }
-    }
-
     fn check(&self) -> Result<(), LawError> {
-        let bad = |key: &str, v: f64, lo: f64, hi: f64| {
-            if v.is_finite() && v >= lo && v <= hi {
-                Ok(())
-            } else {
-                Err(LawError(format!(
-                    "parameter `{key}` must be in [{lo}, {hi}], got {v}"
-                )))
-            }
-        };
-        bad(
+        check_range(
             "regularization_constant",
             self.regularization_constant,
             0.0,
             1.0,
         )?;
-        bad("negative_floor", self.negative_floor, 0.0, 0.1)?;
-        bad("limit_up_percent", self.limit_up_percent, 1.0, 1000.0)?;
-        bad("limit_down_percent", self.limit_down_percent, 1.0, 99.0)?;
-        bad("convergence", self.convergence, 0.1, 1.0)
+        check_range("negative_floor", self.negative_floor, 0.0, 0.1)?;
+        check_range("limit_up_percent", self.limit_up_percent, 1.0, 1000.0)?;
+        check_range("limit_down_percent", self.limit_down_percent, 1.0, 99.0)?;
+        check_range("convergence", self.convergence, 0.1, 1.0)
+    }
+
+    fn rules(&self) -> LevelRules {
+        LevelRules {
+            constant: self.regularization_constant,
+            relative: self.relative_fit,
+            constrained: self.constrained_levels,
+            negative_floor: self.negative_floor,
+        }
     }
 }
 
@@ -1408,9 +947,10 @@ impl IndependentConfig {
 pub struct IndependentDrivesLaw {
     setup: MimoSetup,
     cfg: IndependentConfig,
-    /// The in-band frequency response `sys` was formed from.
-    key: Vec<C64>,
-    sys: Option<System>,
+    /// The reference autospectra of the in-band lines, controls per line.
+    specified: Vec<f64>,
+    /// The in-band frequency response the system was formed from, and the system.
+    system: Option<(Vec<C64>, LevelSystem)>,
     last: Option<HermitianStack>,
 }
 
@@ -1420,70 +960,62 @@ impl IndependentDrivesLaw {
         setup.check()?;
         cfg.check()?;
         Ok(IndependentDrivesLaw {
+            specified: band_autospectra(&setup.reference, setup.band),
             setup: setup.clone(),
             cfg: cfg.clone(),
-            key: Vec::new(),
-            sys: None,
+            system: None,
             last: None,
         })
     }
 
-    /// `S+` for `frf`, formed again only when its in-band lines changed.
+    /// The level system for `frf`, formed again only when its in-band lines changed.
     fn refresh(&mut self, frf: &MatrixStack) -> Result<(), LawError> {
-        let (lines, nc, nd) = (self.setup.lines, self.setup.controls, self.setup.drives);
-        if frf.dims() != (lines, nc, nd) {
-            return Err(LawError(format!(
-                "the frequency response is {:?}, expected ({lines}, {nc}, {nd})",
-                frf.dims()
-            )));
-        }
+        check_frf(&self.setup, frf)?;
         let band = self.setup.band;
-        let inband = &frf.data()[band.0 * nc * nd..band.1 * nc * nd];
-        if self.sys.is_none() || self.key.as_slice() != inband {
-            self.sys = Some(system(
-                frf,
-                &self.setup.reference,
-                band,
-                self.cfg.weighted,
-                self.cfg.regularization_constant,
-            )?);
-            self.key = inband.to_vec();
+        let inband = in_band(&self.setup, frf);
+        if self.system.as_ref().is_none_or(|(key, _)| key != inband) {
+            let system =
+                LevelSystem::new(&band_matrix(frf, band), &self.specified, &self.cfg.rules())?;
+            self.system = Some((inband.to_vec(), system));
         }
         Ok(())
     }
 
+    /// The drive of the in-band `levels`, and the loop's report.
     fn outputs(
         &mut self,
-        drive: HermitianStack,
-        lv: &IndependentLevels,
+        levels: &[f64],
+        negatives: &[Negatives],
         limited: usize,
-    ) -> MimoLoopOutputs {
-        let correction_db = self
-            .last
-            .as_ref()
-            .map(|last| largest_change_db(last, &drive, self.setup.band))
-            .unwrap_or(0.0);
-        self.last = Some(drive.clone());
-        let value = |key: &str, data| DiagnosticValue {
-            key: key.into(),
-            data,
+        first: bool,
+    ) -> Result<MimoLoopOutputs, LawError> {
+        let (lines, nd, band) = (self.setup.lines, self.setup.drives, self.setup.band);
+        if let Some(i) = levels.iter().position(|v| !v.is_finite()) {
+            return Err(LawError(format!(
+                "the level of drive {} is not a finite number on line {}",
+                i % nd + 1,
+                band.0 + i / nd
+            )));
+        }
+        let mut grid = vec![0.0; lines * nd];
+        grid[band.0 * nd..band.1 * nd].copy_from_slice(levels);
+        let drive = diagonal_drive(&grid, lines, nd);
+        let correction_db = match &self.last {
+            Some(last) if !first => largest_change_db(last, &drive, band),
+            _ => 0.0,
         };
-        MimoLoopOutputs {
+        self.last = Some(drive.clone());
+        let [negative, at_zero, unsolved] = negative_values(lines, band, negatives);
+        Ok(MimoLoopOutputs {
             drive,
             diagnostics: vec![
                 value("correction_db", DiagnosticData::Scalar(correction_db)),
-                negative_values(&lv.negative),
+                negative,
                 value("limited", DiagnosticData::Scalar(limited as f64)),
-                value(
-                    "held_at_zero",
-                    DiagnosticData::PerLine(lv.held_at_zero.clone()),
-                ),
-                value(
-                    "solve_fallbacks",
-                    DiagnosticData::Scalar(lv.fallbacks as f64),
-                ),
+                at_zero,
+                unsolved,
             ],
-        }
+        })
     }
 }
 
@@ -1497,18 +1029,10 @@ impl MimoControlLaw for IndependentDrivesLaw {
     }
 
     fn seed(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
-        self.last = None;
         self.refresh(inputs.frf)?;
-        let s = &self.setup;
-        let sys = self.sys.as_ref().expect("formed by refresh");
-        let lv = levels_from(
-            sys,
-            (s.lines, s.controls, s.drives),
-            s.band,
-            &self.cfg.options(),
-        );
-        let drive = diagonal_drive(&lv.levels, s.lines, s.drives);
-        Ok(self.outputs(drive, &lv, 0))
+        let (_, system) = self.system.as_ref().expect("formed above");
+        let (levels, negatives) = first_levels(system, &self.specified, &self.cfg.rules());
+        self.outputs(&levels, &negatives, 0, true)
     }
 
     fn iterate(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
@@ -1518,7 +1042,6 @@ impl MimoControlLaw for IndependentDrivesLaw {
         let played = inputs
             .last_drive
             .ok_or_else(|| LawError("the core did not pass the last drive".into()))?;
-        self.refresh(inputs.frf)?;
         let (lines, nc, nd, band) = (
             self.setup.lines,
             self.setup.controls,
@@ -1532,6 +1055,11 @@ impl MimoControlLaw for IndependentDrivesLaw {
                 played.n()
             )));
         }
+        check_response(&self.setup, inputs.response)?;
+        self.refresh(inputs.frf)?;
+        let (_, system) = self.system.as_ref().expect("formed above");
+        let rules = self.cfg.rules();
+        let step = self.cfg.convergence;
         let up = 1.0 + self.cfg.limit_up_percent / 100.0;
         let down = 1.0 - self.cfg.limit_down_percent / 100.0;
         // Each drive's in-band mean as played: the base a rise from zero is
@@ -1544,84 +1072,57 @@ impl MimoControlLaw for IndependentDrivesLaw {
                 s / (band.1 - band.0) as f64
             })
             .collect();
-        let sys = self.sys.as_ref().expect("formed by refresh");
-        let opts = self.cfg.options();
-        let e = self.cfg.convergence;
-        let mut lv = IndependentLevels {
-            levels: vec![0.0; lines * nd],
-            negative: vec![0.0; lines],
-            held_at_zero: vec![0.0; lines],
-            exact: vec![0.0; lines],
-            fallbacks: 0,
-        };
-        let mut limited = 0usize;
-        let mut err = vec![0.0; nc];
-        let mut step = vec![0.0; nd];
-        let mut b = vec![0.0; nc];
-        for (i, line) in (band.0..band.1).enumerate() {
-            let want = autospectra(&self.setup.reference, line);
-            let got = inputs.response.diagonal(line);
-            let weight = &sys.weight[i * nc..(i + 1) * nc];
-            for k in 0..nc {
-                // Weighted by the target when weighting is on (1 otherwise).
-                err[k] = (want[k] - got[k]) * weight[k];
-            }
-            // Mayes and Rohe, Eq. 6: |v_d|^2 = |v_i|^2 + S+ (|x_d|^2 - |x_i|^2),
-            // times the convergence factor (1: the whole step).
-            apply(
-                &sys.plus[i * nd * nc..(i + 1) * nd * nc],
-                &err,
-                nd,
-                nc,
-                &mut step,
-            );
-            let g = &mut lv.levels[line * nd..(line + 1) * nd];
-            let last: Vec<f64> = played
-                .diagonal(line)
-                .into_iter()
-                .map(|v| v.max(0.0))
-                .collect();
-            for d in 0..nd {
-                g[d] = last[d] + e * step[d];
-            }
-            // The same objective over levels of zero or more: the residual
-            // against the response the last levels would give plus the
-            // weighted error, and c times the distance from the last levels.
-            let a = sys.a.line(i);
-            for k in 0..nc {
-                let mut t = e * err[k];
+        let nb = band.1 - band.0;
+        let specified = &self.specified;
+        let mut levels = vec![0.0; nb * nd];
+        let done = over_line_chunks(&mut levels, nd, nb, |first, chunk| {
+            let mut negatives = Vec::new();
+            let mut limited = 0usize;
+            let mut err = vec![0.0; nc];
+            let mut change = vec![0.0; nd];
+            for (k, g) in chunk.chunks_mut(nd).enumerate() {
+                let i = first + k;
+                let line = band.0 + i;
+                let want = &specified[i * nc..(i + 1) * nc];
+                // Nothing is specified: nothing is played, whatever the sensors read.
+                if want.iter().all(|t| *t == 0.0) {
+                    negatives.push(Negatives::default());
+                    continue;
+                }
+                let got = inputs.response.diagonal(line);
+                for c in 0..nc {
+                    err[c] = want[c] - got[c];
+                }
+                // Mayes and Rohe, Eq. 6: |v_d|^2 = |v_i|^2 + S+ (|x_d|^2 - |x_i|^2),
+                // times the convergence factor (1: the whole step).
+                system.apply(i, &err, &mut change);
+                let last: Vec<f64> = played
+                    .diagonal(line)
+                    .into_iter()
+                    .map(|v| v.max(0.0))
+                    .collect();
                 for d in 0..nd {
-                    t += a[k * nd + d].re * last[d];
+                    g[d] = last[d] + step * change[d];
                 }
-                b[k] = t;
-            }
-            let out = settle_line(
-                g,
-                a,
-                &b,
-                &last,
-                &sys.constants[i * nd..(i + 1) * nd],
-                nc,
-                nd,
-                &opts,
-            );
-            lv.negative[line] = out.negative as f64;
-            lv.held_at_zero[line] = out.held as f64;
-            lv.fallbacks += out.fallback as usize;
-            // Mayes and Rohe, section 7.4: at most +100 and -67 percent a loop.
-            for d in 0..nd {
-                let base = last[d].max(LIMIT_FLOOR * means[d]);
-                if base > 0.0 && g[d] > base * up {
-                    g[d] = base * up;
-                    limited += 1;
-                } else if last[d] > 0.0 && g[d] < last[d] * down {
-                    g[d] = last[d] * down;
-                    limited += 1;
+                err.iter_mut().for_each(|e| *e *= step);
+                negatives.push(bound_levels(system, &rules, i, &last, &err, g));
+                // Mayes and Rohe, section 7.4: at most +100 and -67 percent a loop.
+                for d in 0..nd {
+                    let base = last[d].max(LIMIT_FLOOR * means[d]);
+                    if base > 0.0 && g[d] > base * up {
+                        g[d] = base * up;
+                        limited += 1;
+                    } else if last[d] > 0.0 && g[d] < last[d] * down {
+                        g[d] = last[d] * down;
+                        limited += 1;
+                    }
                 }
             }
-        }
-        let drive = diagonal_drive(&lv.levels, lines, nd);
-        Ok(self.outputs(drive, &lv, limited))
+            (negatives, limited)
+        });
+        let limited = done.iter().map(|(_, l)| l).sum();
+        let negatives: Vec<Negatives> = done.into_iter().flat_map(|(n, _)| n).collect();
+        self.outputs(&levels, &negatives, limited, false)
     }
 }
 
@@ -1629,32 +1130,27 @@ impl BuiltinMimoLaw for IndependentDrivesLaw {
     fn spec() -> LawSpec {
         LawSpec {
             name: "independent drives",
-            version: "1.2.0",
-            author: "Hertzforge; refinements by N. Hunter",
+            version: "2.0.0",
+            author: "Hertzforge",
             summary: "Uncorrelated drives, a diagonal drive matrix on every line. The seed solves \
                       the real system of squared frequency-response magnitudes for the drive \
                       autospectra that produce the reference autospectra, by a Tikhonov \
-                      pseudo-inverse, with negative levels set to zero (Mayes and Rohe; \
-                      Schultz; Hunter, Cross and Nelson). Each loop adds the same solve of the \
+                      pseudo-inverse (Mayes and Rohe; Schultz; Hunter, Cross and Nelson). A line \
+                      with a level below zero is solved again with none allowed below it. Each \
+                      loop adds the same solve of the \
                       autospectrum error to the levels last played, each drive limited to \
                       +100 / -67 percent a loop (Mayes and Rohe); a convergence factor below \
                       1 takes part of the step. It matches autospectra only: \
-                      the cross terms are whatever the structure makes of uncorrelated drives. \
-                      By default it carries N. Hunter's non-negative least squares, used with \
-                      his permission, where the plain solve gives a negative level; his \
-                      weighting of each control by its own target can be set, and is off by \
-                      default because, with the solved levels played directly, it settles low \
-                      where the targets cannot all be met. The level solve set to set_to_zero \
-                      gives the published method.",
+                      the cross terms are whatever the structure makes of uncorrelated drives.",
             params: vec![
                 regularization_constant_param(),
                 ParamDecl {
                     key: "negative_floor",
                     label: "Negative level floor",
-                    help: "With the set_to_zero solve only: a solved drive autospectrum below \
-                           zero is set to this fraction of the line's largest solved level. 0 \
-                           sets it to zero, the published rule. No effect with the \
-                           nonnegative solve.",
+                    help: "A solved drive autospectrum below zero is set to this fraction of \
+                           the line's largest solved level. 0 sets it to zero, the published \
+                           rule. Used where the solve with no level below zero is off or finds \
+                           no answer.",
                     kind: ParamKindDecl::Number {
                         unit: "",
                         min: 0.0,
@@ -1692,8 +1188,15 @@ impl BuiltinMimoLaw for IndependentDrivesLaw {
                     },
                 },
                 independent_convergence_param(),
-                solve_param(),
-                solve_weighting_param("none"),
+                relative_fit_param(
+                    false,
+                    "Makes each control's error small relative to its own reference, so a quiet \
+                     control counts as much as a loud one. The test then starts low by the \
+                     regularization constant and comes up over a few loops, and a reference out \
+                     of reach is missed from below. Off, errors count in the units of the \
+                     spectrum, as published.",
+                ),
+                constrained_levels_param(true),
             ],
             diagnostics: vec![
                 diag_correction(),
@@ -1706,8 +1209,8 @@ impl BuiltinMimoLaw for IndependentDrivesLaw {
                            limit this loop. 0 at the seed.",
                     kind: DiagKind::Scalar,
                 },
-                diag_held(),
-                diag_fallbacks(),
+                diag_at_zero(),
+                diag_unsolved(),
             ],
             shapes: ALL_SHAPES.to_vec(),
             needs: NEEDS.to_vec(),
@@ -1734,17 +1237,17 @@ pub struct NearlyIndependentConfig {
     pub regularization_constant: f64,
     /// The convergence factor `e` of the closed loop.
     pub convergence: f64,
-    /// Weight each control's row by its target (N. Hunter's refinement).
-    pub weighted: bool,
-    /// Negative trial levels: the non-negative solve (N. Hunter's
-    /// refinement) or the published set-to-zero rule.
-    pub solve: LevelSolve,
-    /// N. Hunter's exactness test's relative residual; 0 turns it off.
-    pub exact_tolerance: f64,
-    /// N. Hunter's level set on the first drive of a line that is not exact.
-    pub level_set: bool,
-    /// The open form: the law's own drive on every call, no feedback.
-    pub open: bool,
+    /// Divide each control's equation by its reference.
+    pub relative_fit: bool,
+    /// Solve again with no level below zero where one came out below.
+    pub constrained_levels: bool,
+    /// The largest error of undamped independent levels, relative to the reference, on a line
+    /// that keeps them; 0 for no such lines.
+    pub met_tolerance: f64,
+    /// Bring the first drive's predicted total to the specified total.
+    pub match_level: bool,
+    /// Correct the drive from the measured response.
+    pub closed_loop: bool,
 }
 
 impl Default for NearlyIndependentConfig {
@@ -1752,14 +1255,18 @@ impl Default for NearlyIndependentConfig {
         NearlyIndependentConfig {
             regularization_constant: 0.01,
             convergence: 0.5,
-            weighted: true,
-            solve: LevelSolve::NonNegative,
-            exact_tolerance: 1e-10,
-            level_set: true,
-            open: false,
+            relative_fit: true,
+            constrained_levels: true,
+            met_tolerance: 1e-9,
+            match_level: true,
+            closed_loop: true,
         }
     }
 }
+
+/// The largest tolerance for calling a line met. A ten-thousandth is 0.0004 dB, some hundred times
+/// less than the scatter of a reading of 1000 averages, so a line called met reads as met.
+const LARGEST_TOLERANCE: f64 = 1e-4;
 
 impl NearlyIndependentConfig {
     /// Set the parameter `key`.
@@ -1767,253 +1274,242 @@ impl NearlyIndependentConfig {
         match key {
             "regularization_constant" => self.regularization_constant = v.number(key)?,
             "convergence" => self.convergence = v.number(key)?,
-            "solve" => self.solve = level_solve(v.choice(key)?)?,
-            "solve_weighting" => self.weighted = solve_weighting(v.choice(key)?)?,
-            "exact_tolerance" => self.exact_tolerance = v.number(key)?,
-            "level_set" => self.level_set = v.toggle(key)?,
-            "loop" => self.open = loop_form(v.choice(key)?)?,
+            "relative_fit" => self.relative_fit = v.toggle(key)?,
+            "constrained_levels" => self.constrained_levels = v.toggle(key)?,
+            "met_tolerance" => self.met_tolerance = v.number(key)?,
+            "match_level" => self.match_level = v.toggle(key)?,
+            "closed_loop" => self.closed_loop = v.toggle(key)?,
             other => return Err(LawError(format!("parameter `{other}` is not declared"))),
         }
         Ok(())
     }
 }
 
-/// The nearly-independent-drives law for one run. The reference is formed at
-/// the seed, from the frequency response the core hands the law.
+/// The nearly-independent-drives law for one run. In the closed loop the reference is formed at
+/// the seed, from the frequency response the core hands the law; with no feedback it is formed
+/// again whenever that changes.
 pub struct NearlyIndependentLaw {
     setup: MimoSetup,
     cfg: NearlyIndependentConfig,
-    inner: Option<FactorLoop>,
-    /// The seed's levels and counts, reported on every loop.
-    levels: Option<IndependentLevels>,
-    /// The level-set factor per line, a ratio (1 on an exact line, out of
-    /// band, and with the level set off), and the lines where it was guarded.
-    level_factor: Vec<f64>,
-    level_guarded: usize,
-    /// The exact lines the closed loop could not hold as diagonal, which
-    /// start from the loop's own drive.
-    not_held: usize,
-    /// The open form: the estimate the drive was formed for, and the outputs
-    /// returned for it.
-    open_frf: Option<MatrixStack>,
-    open_out: Option<MimoLoopOutputs>,
+    /// The reference autospectra of the in-band lines, controls per line.
+    specified: Vec<f64>,
+    running: Option<Running>,
 }
 
-/// The first drive of [`NearlyIndependentLaw`] for one estimate.
-struct FirstDrive {
+/// What the law holds once it has a first drive.
+struct Running {
     inner: FactorLoop,
-    step: Step,
-    levels: IndependentLevels,
-    level_factor: Vec<f64>,
-    level_guarded: usize,
-    not_held: usize,
+    /// How the reference was formed: this law's own reports, the same on every loop until it is
+    /// formed again.
+    formed: Vec<DiagnosticValue>,
+    /// With no feedback, the in-band frequency response the drive came from and the drive's own
+    /// report.
+    open: Option<(Vec<C64>, MimoLoopOutputs)>,
+}
+
+/// Which in-band lines independent drives meet the reference on, by the undamped solve, and their
+/// levels (drives per line, only those lines' set).
+fn lines_met(
+    frf_band: &MatrixStack,
+    specified: &[f64],
+    relative: bool,
+    tolerance: f64,
+) -> Result<(Vec<bool>, Vec<f64>), LawError> {
+    let (nb, nc, nd) = frf_band.dims();
+    let mut exact = vec![false; nb];
+    let mut levels = vec![0.0; nb * nd];
+    if tolerance <= 0.0 {
+        return Ok((exact, levels));
+    }
+    let rules = LevelRules {
+        relative,
+        ..LevelRules::tikhonov(0.0)
+    };
+    let system = LevelSystem::new(frf_band, specified, &rules)?;
+    let mut g = vec![0.0; nd];
+    for i in 0..nb {
+        let t = &specified[i * nc..(i + 1) * nc];
+        let a = &system.a[i * nc * nd..(i + 1) * nc * nd];
+        let weights = &system.weights[i * nc..(i + 1) * nc];
+        system.apply(i, t, &mut g);
+        g.iter_mut().for_each(|v| *v = v.max(0.0));
+        let (mut error, mut size) = (0.0, 0.0);
+        for r in 0..nc {
+            // A control with no reference has no weight in the solve, but independent drives that
+            // move it do not give the loop its reference: here it counts as the loudest does.
+            let w = if weights[r] > 0.0 { weights[r] } else { 1.0 };
+            let y: f64 = (0..nd).map(|d| a[r * nd + d] * g[d]).sum();
+            error += (w * (y - t[r])).powi(2);
+            size += (w * t[r]).powi(2);
+        }
+        if size > 0.0 && error.sqrt() <= tolerance * size.sqrt() {
+            exact[i] = true;
+            levels[i * nd..(i + 1) * nd].copy_from_slice(&g);
+        }
+    }
+    Ok((exact, levels))
 }
 
 impl NearlyIndependentLaw {
     /// The law for `setup` with `cfg`.
     pub fn new(setup: &MimoSetup, cfg: &NearlyIndependentConfig) -> Result<Self, LawError> {
         setup.check()?;
-        let c = cfg.regularization_constant;
-        if !(c.is_finite() && (0.0..=1.0).contains(&c)) {
-            return Err(LawError(format!(
-                "parameter `regularization_constant` must be in [0, 1], got {c}"
-            )));
-        }
-        let t = cfg.exact_tolerance;
-        if !(t.is_finite() && (0.0..=1e-3).contains(&t)) {
-            return Err(LawError(format!(
-                "parameter `exact_tolerance` must be in [0, 0.001], got {t}"
-            )));
-        }
+        check_range(
+            "regularization_constant",
+            cfg.regularization_constant,
+            0.0,
+            1.0,
+        )?;
+        check_range("met_tolerance", cfg.met_tolerance, 0.0, LARGEST_TOLERANCE)?;
         Ok(NearlyIndependentLaw {
+            specified: band_autospectra(&setup.reference, setup.band),
             setup: setup.clone(),
             cfg: cfg.clone(),
-            inner: None,
-            levels: None,
-            level_factor: vec![1.0; setup.lines],
-            level_guarded: 0,
-            not_held: 0,
-            open_frf: None,
-            open_out: None,
+            running: None,
         })
     }
 
-    /// The reference, the loop and its first drive for the estimate `frf`.
-    /// The loop's own first drive is `H^+ G H^+^H`. On an exact line it is
-    /// replaced by the diagonal drive of the exact levels where the loop can
-    /// hold it, and always in the open form; in the closed loop, an exact
-    /// line it cannot hold keeps the loop's own drive and is counted. On any
-    /// other line,
-    /// with the level set on, it is scaled by `sum t / trace(H X H^H)`, the
-    /// targets' sum over the predicted autospectra's (N. Hunter's step 10).
-    /// A zero or non-finite sum gives a factor of 1 and is counted. With
-    /// neither change on any line the loop's own seed is used as it is.
-    #[allow(clippy::needless_range_loop)]
-    fn first(&self, frf: &MatrixStack) -> Result<FirstDrive, LawError> {
-        let opts = SolveOptions {
-            weighted: self.cfg.weighted,
-            solve: self.cfg.solve,
-            regularization_constant: self.cfg.regularization_constant,
-            negative_floor: 0.0,
+    /// Form the reference from `frf`, and the first drive for it.
+    fn start(
+        &self,
+        frf: &MatrixStack,
+    ) -> Result<(FactorLoop, Step, Vec<DiagnosticValue>), LawError> {
+        let s = &self.setup;
+        check_frf(s, frf)?;
+        let (nc, nd, band) = (s.controls, s.drives, s.band);
+        let nb = band.1 - band.0;
+        let frf_band = band_matrix(frf, band);
+        let rules = LevelRules {
+            relative: self.cfg.relative_fit,
+            constrained: self.cfg.constrained_levels,
+            ..LevelRules::tikhonov(self.cfg.regularization_constant)
         };
-        let (target, levels) = nearly_independent_reference_with(
-            frf,
-            &self.setup.reference,
-            self.setup.band,
-            &opts,
-            self.cfg.exact_tolerance,
+        let system = LevelSystem::new(&frf_band, &self.specified, &rules)?;
+        let (mut levels, mut negatives) = first_levels(&system, &self.specified, &rules);
+        let (exact, undamped) = lines_met(
+            &frf_band,
+            &self.specified,
+            self.cfg.relative_fit,
+            self.cfg.met_tolerance,
         )?;
+        for i in (0..nb).filter(|&i| exact[i]) {
+            let at = i * nd..(i + 1) * nd;
+            levels[at.clone()].copy_from_slice(&undamped[at]);
+            negatives[i] = Negatives::default();
+        }
+        let target = rescaled_response(frf, &s.reference, band, &levels);
         let settings = LoopSettings {
             convergence: self.cfg.convergence,
             cap_up_db: 3.5,
             cap_down_db: 6.0,
             rank_tol: 1e-6,
         };
-        let mut inner = FactorLoop::new(&self.setup, &target, pareto::loop_rule(), settings)?;
-        let step = inner.seed(frf)?;
-        let mut level_factor = vec![1.0; self.setup.lines];
-        let mut level_guarded = 0;
-        let any_exact = levels.exact.iter().any(|e| *e > 0.0);
-        if !self.cfg.level_set && !any_exact {
-            return Ok(FirstDrive {
-                inner,
-                step,
-                levels,
-                level_factor,
-                level_guarded,
-                not_held: 0,
-            });
+        let mut inner = FactorLoop::new(s, &target, pareto::loop_rule(), settings)?;
+        let mut step = inner.seed(frf)?;
+
+        // The level match, on every line that is not exact.
+        let mut factor = vec![1.0; nb];
+        let mut undefined = 0usize;
+        if self.cfg.match_level {
+            for i in (0..nb).filter(|&i| !exact[i]) {
+                let line = band.0 + i;
+                // With the whole frequency response: the structure also answers in the directions
+                // the inverse left out.
+                let predicted = predicted_total(frf.line(line), &step.drive, line);
+                let wanted: f64 = self.specified[i * nc..(i + 1) * nc].iter().sum();
+                let by = wanted / predicted;
+                if by > 0.0 && by.is_finite() {
+                    factor[i] = by;
+                } else {
+                    undefined += 1;
+                }
+            }
+            inner.scale_first(&mut step, &factor)?;
         }
-        let (_, nc, nd) = frf.dims();
-        let mut x = step.drive.clone();
-        for line in self.setup.band.0..self.setup.band.1 {
-            if levels.exact[line] > 0.0 {
+
+        // The uncorrelated drives themselves, where the loop can keep them or there is none.
+        let mut unheld = 0usize;
+        for i in (0..nb).filter(|&i| exact[i]) {
+            let held = inner.holds_every_drive(i);
+            unheld += usize::from(!held);
+            if held || !self.cfg.closed_loop {
                 for r in 0..nd {
                     for c in r..nd {
-                        let v = if r == c {
-                            levels.levels[line * nd + r]
-                        } else {
-                            0.0
-                        };
-                        x.set(line, r, c, C64::new(v, 0.0));
+                        let v = if r == c { levels[i * nd + r] } else { 0.0 };
+                        step.drive.set(band.0 + i, r, c, C64::new(v, 0.0));
                     }
-                }
-                continue;
-            }
-            if !self.cfg.level_set {
-                continue;
-            }
-            let wanted: f64 = autospectra(&self.setup.reference, line).iter().sum();
-            let h = frf.line(line);
-            let mut predicted = 0.0;
-            for m in 0..nc {
-                let mut y = ZERO;
-                for a in 0..nd {
-                    for b in 0..nd {
-                        y += h[m * nd + a] * x.get(line, a, b) * h[m * nd + b].conj();
-                    }
-                }
-                predicted += y.re;
-            }
-            let k = wanted / predicted;
-            let k = if wanted > 0.0 && predicted > 0.0 && k.is_finite() {
-                k
-            } else {
-                level_guarded += 1;
-                1.0
-            };
-            level_factor[line] = k;
-            for r in 0..nd {
-                for c in r..nd {
-                    x.set(line, r, c, x.get(line, r, c) * k);
                 }
             }
         }
-        let (mut first, differs) = inner.seed_with(frf, &x)?;
-        let mut not_held = 0;
-        if self.cfg.open {
-            // The open form plays the diagonal drive on every exact line.
-            first.drive = x;
-        } else {
-            // Closed: on an exact line the loop cannot hold as diagonal, the
-            // first drive is the loop's own, the least drive with the same
-            // response through its inverse.
-            for line in self.setup.band.0..self.setup.band.1 {
-                if levels.exact[line] > 0.0 && differs[line] > 0.0 {
-                    not_held += 1;
-                    for r in 0..nd {
-                        for c in r..nd {
-                            x.set(line, r, c, step.drive.get(line, r, c));
-                        }
-                    }
-                }
-            }
-            if not_held > 0 {
-                first = inner.seed_with(frf, &x)?.0;
-            }
-        }
-        Ok(FirstDrive {
-            inner,
-            step: first,
-            levels,
-            level_factor,
-            level_guarded,
-            not_held,
-        })
+
+        let mut formed = negative_values(s.lines, band, &negatives).to_vec();
+        formed.extend([
+            value(
+                "lines_met",
+                on_grid(s.lines, band, 0.0, exact.iter().map(|e| f64::from(*e))),
+            ),
+            value(
+                "met_lines_replaced",
+                DiagnosticData::Scalar(if self.cfg.closed_loop {
+                    unheld as f64
+                } else {
+                    0.0
+                }),
+            ),
+            value(
+                "total_gain",
+                on_grid(s.lines, band, 1.0, factor.iter().copied()),
+            ),
+            value(
+                "total_gain_skipped",
+                DiagnosticData::Scalar(undefined as f64),
+            ),
+        ]);
+        Ok((inner, step, formed))
     }
 
-    fn with_count(&self, mut out: MimoLoopOutputs) -> MimoLoopOutputs {
-        if let Some(lv) = &self.levels {
-            let value = |key: &str, data| DiagnosticValue {
-                key: key.into(),
-                data,
-            };
-            out.diagnostics.push(negative_values(&lv.negative));
-            out.diagnostics.push(value(
-                "held_at_zero",
-                DiagnosticData::PerLine(lv.held_at_zero.clone()),
-            ));
-            out.diagnostics
-                .push(value("exact", DiagnosticData::PerLine(lv.exact.clone())));
-            out.diagnostics.push(value(
-                "solve_fallbacks",
-                DiagnosticData::Scalar(lv.fallbacks as f64),
-            ));
-            out.diagnostics.push(value(
-                "level_set_factor",
-                DiagnosticData::PerLine(self.level_factor.clone()),
-            ));
-            out.diagnostics.push(value(
-                "level_set_guarded",
-                DiagnosticData::Scalar(self.level_guarded as f64),
-            ));
-            out.diagnostics.push(value(
-                "exact_not_held",
-                DiagnosticData::Scalar(self.not_held as f64),
-            ));
+    /// The first drive, or with no feedback a new one for `frf`, and `last` to measure its change
+    /// from.
+    fn restart(
+        &mut self,
+        frf: &MatrixStack,
+        last: Option<HermitianStack>,
+    ) -> Result<MimoLoopOutputs, LawError> {
+        let (inner, mut step, formed) = self.start(frf)?;
+        if let Some(last) = last {
+            step.correction_db = largest_change_db(&last, &step.drive, self.setup.band);
+        }
+        let out = step.outputs(true);
+        let open =
+            (!self.cfg.closed_loop).then(|| (in_band(&self.setup, frf).to_vec(), out.clone()));
+        self.running = Some(Running {
+            inner,
+            formed,
+            open,
+        });
+        Ok(self.with_formed(out))
+    }
+
+    fn with_formed(&self, mut out: MimoLoopOutputs) -> MimoLoopOutputs {
+        if let Some(r) = &self.running {
+            out.diagnostics.extend(r.formed.iter().cloned());
         }
         out
     }
+}
 
-    /// Keep the first drive's state and return its outputs.
-    fn take_first(&mut self, first: FirstDrive) -> MimoLoopOutputs {
-        self.levels = Some(first.levels);
-        self.level_factor = first.level_factor;
-        self.level_guarded = first.level_guarded;
-        self.not_held = first.not_held;
-        let out = first.step.outputs(true);
-        self.inner = Some(first.inner);
-        self.with_count(out)
+/// The total over the controls that `h` (one line, controls by drives) predicts for the drive `s`
+/// on `line`: the trace of `H S H^H`.
+fn predicted_total(h: &[C64], s: &HermitianStack, line: usize) -> f64 {
+    let nd = s.n();
+    let mut total = 0.0;
+    for row in h.chunks(nd) {
+        for c in 0..nd {
+            let hs: C64 = (0..nd).map(|i| row[i] * s.get(line, i, c)).sum();
+            total += (hs * row[c].conj()).re;
+        }
     }
-
-    /// Whether `frf` is, on the band, the estimate the open form's drive was
-    /// formed for.
-    fn same_estimate(&self, frf: &MatrixStack) -> bool {
-        self.open_frf.as_ref().is_some_and(|old| {
-            old.dims() == frf.dims()
-                && (self.setup.band.0..self.setup.band.1).all(|l| old.line(l) == frf.line(l))
-        })
-    }
+    total
 }
 
 impl MimoControlLaw for NearlyIndependentLaw {
@@ -2026,105 +1522,97 @@ impl MimoControlLaw for NearlyIndependentLaw {
     }
 
     fn seed(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
-        let first = self.first(inputs.frf)?;
-        let out = self.take_first(first);
-        if self.cfg.open {
-            self.open_frf = Some(inputs.frf.clone());
-            self.open_out = Some(out.clone());
-        }
-        Ok(out)
+        self.restart(inputs.frf, None)
     }
 
     fn iterate(&mut self, inputs: &MimoLoopInputs<'_>) -> Result<MimoLoopOutputs, LawError> {
-        if self.cfg.open {
-            // The open form: the response is not read. The same drive while
-            // the estimate is held; the drive for the new estimate when it
-            // changes.
-            let Some(prev) = self.open_out.clone() else {
-                return Err(LawError("iterate was called before seed".into()));
-            };
-            if self.same_estimate(inputs.frf) {
-                let mut out = prev;
-                for d in &mut out.diagnostics {
-                    if d.key == "correction_db" || d.key == "clamped" {
-                        d.data = DiagnosticData::Scalar(0.0);
-                    }
-                }
-                return Ok(out);
+        check_frf(&self.setup, inputs.frf)?;
+        let Some(running) = self.running.as_mut() else {
+            return Err(LawError("iterate was called before seed".into()));
+        };
+        if let Some((key, out)) = &running.open {
+            let mut out = out.clone();
+            if in_band(&self.setup, inputs.frf) != key {
+                return self.restart(inputs.frf, Some(out.drive));
             }
-            let first = self.first(inputs.frf)?;
-            let mut out = self.take_first(first);
-            let change = largest_change_db(&prev.drive, &out.drive, self.setup.band);
             for d in &mut out.diagnostics {
                 if d.key == "correction_db" {
-                    d.data = DiagnosticData::Scalar(change);
+                    d.data = DiagnosticData::Scalar(0.0);
                 }
             }
-            self.open_frf = Some(inputs.frf.clone());
-            self.open_out = Some(out.clone());
-            return Ok(out);
+            return Ok(self.with_formed(out));
         }
-        let inner = self
+        check_response(&self.setup, inputs.response)?;
+        let out = running
             .inner
-            .as_mut()
-            .ok_or_else(|| LawError("iterate was called before seed".into()))?;
-        let out = inner
             .iterate(inputs.frf, inputs.response, inputs.loop_spectra)?
             .outputs(true);
-        Ok(self.with_count(out))
+        Ok(self.with_formed(out))
     }
 }
 
 impl BuiltinMimoLaw for NearlyIndependentLaw {
     fn spec() -> LawSpec {
+        let d = NearlyIndependentConfig::default();
         LawSpec {
             name: "nearly independent drives",
-            version: "1.4.0",
-            author: "Hertzforge; refinements by N. Hunter",
+            version: "2.0.0",
+            author: "Hertzforge",
             summary: "Keeps the specified autospectra and takes each pair's coherence and phase \
                       from the response that independent drives would produce: the drive \
                       autospectra solved from the squared frequency-response magnitudes, \
-                      negative levels set to zero, their response through the frequency \
+                      their response through the frequency \
                       response, rescaled to the specified autospectra (Smallwood's independent \
                       drive algorithm as Cap, Norman and Smallwood state it; the nearly \
                       independent drive algorithm of Hunter, Cross and Nelson). The drives \
-                      are coupled just enough to reach that reference. Then runs the default \
-                      law's closed loop on it. By default it carries N. Hunter's refinements, \
-                      used with his permission: the weighting by the target, non-negative \
-                      least squares, the exactness test that keeps the independent levels on \
-                      a line they meet exactly, and the level set that scales the first drive \
-                      to the total specified power. The level solve set to set_to_zero, the \
-                      solve weighting to none, the exactness tolerance to 0 and the level set \
-                      off give the published method. The open loop form is his law as his \
-                      note runs it: the same drive on every call, with no correction from the \
-                      response.",
+                      are coupled just enough to reach that reference. Lines that independent \
+                      drives meet exactly keep them. Then runs the default \
+                      law's closed loop on it, or, with the closed loop off, holds the drive the \
+                      frequency response gives.",
             params: vec![
                 regularization_constant_param(),
+                convergence_param(),
                 ParamDecl {
-                    help: "The fraction of each loop's correction applied in the closed loop. \
-                           1 applies it whole; smaller values converge more slowly and average \
-                           estimation noise. It has no meaning in the open form.",
-                    ..convergence_param()
+                    key: "closed_loop",
+                    label: "Correct from the response",
+                    help: "Corrects the drive from the measured response on every loop. Off, the \
+                           drive comes from the frequency response alone and changes only when \
+                           that is updated, so its errors stay in the response; the convergence \
+                           factor then does nothing.",
+                    kind: ParamKindDecl::Toggle(d.closed_loop),
                 },
-                solve_param(),
-                solve_weighting_param("target"),
-                level_set_param(),
-                loop_param(),
+                relative_fit_param(
+                    d.relative_fit,
+                    "Makes each control's error small relative to its own reference when the \
+                     independent levels are solved, so a quiet control counts as much as a loud \
+                     one. Only the coherence and phase of their response are used, so the level \
+                     it starts from does not matter. Off, errors count in the units of the \
+                     spectrum, as published.",
+                ),
+                constrained_levels_param(d.constrained_levels),
                 ParamDecl {
-                    key: "exact_tolerance",
-                    label: "Exactness tolerance",
-                    help: "N. Hunter's exactness test: where the plain least-squares levels, \
-                           with no regularization, are all zero or more and leave a relative \
-                           residual at most this, independent drives meet the autospectra on \
-                           that line and those levels form its reference. 0 turns the test \
-                           off, the published form.",
+                    key: "met_tolerance",
+                    label: "Tolerance of a line that is met (0: off)",
+                    help: "Where independent drives meet the reference within this relative \
+                           error, they are the drive on that line and are not coupled. It only \
+                           has to tell rounding from a real misfit. 0 treats every line alike, as \
+                           published.",
                     kind: ParamKindDecl::Number {
                         unit: "",
                         min: 0.0,
-                        max: 1e-3,
-                        step: 1e-10,
-                        default: 1e-10,
+                        max: LARGEST_TOLERANCE,
+                        step: 1e-9,
+                        default: d.met_tolerance,
                     },
+                },
+                ParamDecl {
+                    key: "match_level",
+                    label: "Match the total level",
+                    help: "Multiplies the first drive on each line so that the total over the \
+                           controls it is predicted to give is the specified total. Matters where \
+                           the inverse cannot reach the whole reference, with more controls than \
+                           drives. Off, the first drive has the level the inverse gives.",
+                    kind: ParamKindDecl::Toggle(d.match_level),
                 },
             ],
             diagnostics: vec![
@@ -2132,52 +1620,45 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
                 diag_kept(),
                 diag_correction(),
                 diag_clamped(),
-                crate::support::diag_held(),
-                DiagDecl {
-                    help: "How many drives' independent levels the plain solve made negative \
-                           on each line when the reference was formed at the seed, before the \
-                           set-to-zero rule or the non-negative solve; the same on every loop. \
-                           0 out of band.",
-                    ..diag_negative()
-                },
                 diag_held(),
                 DiagDecl {
-                    key: "exact",
-                    label: "Exact lines",
-                    unit: "",
-                    help: "1 on a line where the exactness test found that independent \
-                           drives meet the autospectra, else 0; set at the seed.",
-                    kind: DiagKind::PerLine,
+                    help: "How many drives' independent levels were solved below zero on \
+                           each line when the reference was formed. 0 out of band.",
+                    ..diag_negative()
                 },
-                diag_fallbacks(),
+                diag_at_zero(),
+                diag_unsolved(),
                 DiagDecl {
-                    key: "level_set_factor",
-                    label: "Level-set factor",
+                    key: "lines_met",
+                    label: "Lines independent drives meet",
                     unit: "",
-                    help: "The level set's factor on each line's first drive, as a power \
-                           ratio (10 log10 of it is the change in decibels): 1 on an exact \
-                           line, out of band and with the level set off. Set when the first \
-                           drive is formed (in the open form, again when the frequency response \
-                           changes). A ratio, not decibels: a factor within rounding of 1 has a \
-                           logarithm that is all rounding, and the two builds round differently.",
+                    help: "1 on a line where independent drives meet the reference within the \
+                           tolerance.",
                     kind: DiagKind::PerLine,
                 },
                 DiagDecl {
-                    key: "level_set_guarded",
-                    label: "Level-set guards",
+                    key: "met_lines_replaced",
+                    label: "Lines met but driven by the loop's inverse",
                     unit: "",
-                    help: "Lines where the level set's sums were zero or not finite and the \
-                           factor 1 was used.",
+                    help: "Independent drives would meet these lines, but the closed loop's \
+                           inverse gives a smaller drive for the same response and would switch to \
+                           it. They start with that drive.",
                     kind: DiagKind::Scalar,
                 },
                 DiagDecl {
-                    key: "exact_not_held",
-                    label: "Exact lines not held",
+                    key: "total_gain",
+                    label: "Gain to match the total",
                     unit: "",
-                    help: "Exact lines on which the closed loop cannot hold the diagonal drive \
-                           (more drives than controls, or the inverse truncated on the line), \
-                           so the first drive there is the loop's own, the least drive with the \
-                           same response. 0 in the open form, which plays the diagonal drive.",
+                    help: "What the first drive's power was multiplied by on each line to give \
+                           the specified total. 1 where nothing was changed.",
+                    kind: DiagKind::PerLine,
+                },
+                DiagDecl {
+                    key: "total_gain_skipped",
+                    label: "Lines with no total to match",
+                    unit: "",
+                    help: "Lines in the band whose specified or predicted total is zero, so that \
+                           their drive was left as it was.",
                     kind: DiagKind::Scalar,
                 },
             ],
@@ -2192,5 +1673,39 @@ impl BuiltinMimoLaw for NearlyIndependentLaw {
             cfg.set(k, v)?;
         }
         Self::new(setup, &cfg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_the_constrained_solve_gives_up_is_left_to_the_published_rule() {
+        // Magnitudes of 1e100 square to 1e200, whose own squares are out of range.
+        let big = |v: f64| C64::new(v * 1e100, 0.0);
+        let h = MatrixStack::from_vec(1, 2, 2, vec![big(2.0), big(1.0), big(1.0), big(1.0)])
+            .expect("dims");
+        let ordinary = h.data().iter().map(|v| v * 1e-100).collect();
+        let ordinary = MatrixStack::from_vec(1, 2, 2, ordinary).expect("dims");
+        let rules = LevelRules {
+            constrained: true,
+            negative_floor: 0.1,
+            ..LevelRules::tikhonov(0.01)
+        };
+        let mut system = LevelSystem::new(&ordinary, &[1.0, 1.0], &rules).expect("a system");
+        let mut g = [2.0, -1.0];
+        let none = [0.0; 2];
+        let done = bound_levels(&system, &rules, 0, &none, &[1.0, 1.0], &mut g);
+        assert_eq!((done.solved, done.failed), (1, false));
+        assert!(g.iter().all(|v| *v >= 0.0) && g != [2.0, 0.2]);
+
+        system.a = h.data().iter().map(|v| v.norm_sqr()).collect();
+        let mut g = [2.0, -1.0];
+        let done = bound_levels(&system, &rules, 0, &none, &[1.0, 1.0], &mut g);
+        assert!(done.failed);
+        assert_eq!((done.solved, done.at_zero, g), (1, 0, [2.0, 0.2]));
+        let reports = negative_values(4, (1, 2), &[done]);
+        assert_eq!(reports[2].data, DiagnosticData::Scalar(1.0));
     }
 }

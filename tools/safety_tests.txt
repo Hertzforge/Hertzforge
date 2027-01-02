@@ -238,6 +238,8 @@ hertzforge-mimo-random  tests/guards_adversarial.rs            a_badly_indefinit
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_slow_law_misses_three_times_and_the_run_stops_with_the_drive_held  law-guard  a slow multiple-output law stops the run with the drive held
 hertzforge-mimo-random  tests/guards_adversarial.rs            a_trapping_law_is_contained                               law-guard      a trapping multiple-output law is contained
 hertzforge-mimo-random  tests/end_to_end.rs                    a_law_fault_ends_the_run_with_a_controlled_stop           law-guard      a multiple-output law fault ends in a controlled stop
+hertzforge-mimo-laws    tests/optimal_diagonal.rs         stopped_by_the_time_limit_every_line_still_has_a_drive_that_may_be_played law-guard      the optimal diagonal law stopped by its time limit still returns a drive inside its limits
+hertzforge-mimo-laws    src/level_solve.rs                a_solve_stopped_after_any_step_leaves_a_drive_inside_the_limits law-guard      a level solve stopped after any step leaves a drive inside its limits
 hertzforge-sine         tests/law_guards.rs                    a_nan_drive_is_refused_three_times_then_the_run_stops     law-guard      a NaN Sine drive is refused; three stop the run
 hertzforge-sine         tests/law_guards.rs                    a_negative_drive_is_refused_three_times_then_the_run_stops  law-guard    a negative Sine drive is refused
 hertzforge-sine         tests/law_guards.rs                    a_panicking_law_is_caught_per_call                        law-guard      a panicking Sine law is caught on every call
@@ -1433,6 +1435,16 @@ hertzforge-model-finder  tests/run.rs  a_narrow_resonance_a_level_read_as_wide_d
 sds-control  src/model_finder/run_tests.rs  a_start_and_a_release_sent_twice_are_taken_once_and_the_others_told_the_state  arm-gate  a second release of a Model Finder hold is refused and never answers the next hold
 sds-control             src/mimo/holds.rs                     a_register_that_is_put_aside_is_never_missed_by_a_reader  arm-gate  a start meets the damaged register of holds or the one that replaces it, never none
 sds-control  src/model_finder/run_tests.rs  a_release_left_from_an_earlier_hold_does_not_answer_the_next  arm-gate  a release whose caller gave up waiting never answers a later hold, which nobody has looked at
+hertzforge-mimo-laws    tests/congruence.rs               every_drive_is_one_the_controller_can_play               law-guard      every drive of the Broyden law is positive semi-definite and inside its correlation limit
+hertzforge-mimo-laws    tests/congruence.rs               no_correction_is_over_its_limits_and_the_reports_say_what_was_left law-guard      the Broyden law's change per loop stays inside its level and phase limits
+hertzforge-mimo-laws    tests/congruence.rs               a_line_far_over_is_at_the_ceiling_after_one_loop   law-guard      the Broyden law turns down a line over its ceiling in one loop
+hertzforge-mimo-laws    tests/congruence.rs               a_dead_sensor_is_still_held_under_the_ceiling_by_the_frequency_response law-guard      a control that reads nothing cannot take the Broyden law's drive past its ceiling
+hertzforge-mimo-laws    tests/congruence.rs               lines_kept_low_by_the_controller_come_back_no_louder        law-guard      a line held down by the controller does not come up loud when it is let go
+hertzforge-mimo-laws    tests/congruence.rs               after_a_refused_call_the_law_goes_on_as_if_it_had_not_been_made                  law-guard      a refused call leaves the Broyden law as it was
+hertzforge-mimo-laws    tests/drive_levels.rs             a_value_that_is_not_a_number_is_refused_by_name_and_leaves_nothing_behind law-guard      the independent-drive laws refuse a value that is not a number and stay as they were
+hertzforge-mimo-laws    tests/congruence.rs               a_drive_no_sensor_answers_for_is_never_raised            law-guard      the Broyden law does not raise a drive whose controls read nothing
+sds-control             tests/saved_law_settings.rs              a_value_out_of_the_present_range_is_replaced_and_said  law-guard  a law setting from an earlier version that is out of range now is replaced by a careful one, and said
+sds-control             tests/saved_law_settings.rs              a_value_the_earlier_setting_did_not_take_is_refused_under_the_present_name  law-guard  a law setting the earlier version refused is still refused
 sds-control             tests/dt9837_station.rs                 a_calibration_does_not_drive_a_physical_card              arm-gate  a station calibration that cannot open a physical DT9837A drives nothing and records nothing
 hertzforge-random       tests/multi_channel.rs                 a_limit_moves_with_the_level                              envelope       a Random limit channel is held to its limit at the level the run is at
 hertzforge-mixed        tests/guards_more.rs                   a_limit_on_the_floor_moves_with_the_level                 envelope       a Mixed Mode limit channel is held to its limit at the level the run is at

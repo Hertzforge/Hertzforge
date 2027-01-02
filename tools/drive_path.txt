@@ -82,6 +82,7 @@ laws/mimo-lcurve-tikhonov           a law file: computes a drive
 laws/mimo-min-drive                 a law file: computes a drive
 laws/mimo-nearly-independent        a law file: computes a drive
 laws/mimo-open-loop                 a law file: computes a drive
+laws/mimo-optimal-diagonal         a law file: computes a drive
 laws/mimo-pinv                      a law file: computes a drive
 laws/mimo-shape                     a law file: computes a drive
 laws/mimo-shock-followed            a law file: computes a drive

@@ -103,7 +103,8 @@ fn mimo_laws_are_listed_apart_from_single_output_ones() {
             "independent",
             "nearly_independent",
             "broyden_congruence",
-            "lcurve_tikhonov"
+            "lcurve_tikhonov",
+            "optimal_diagonal"
         ]
     );
     assert_eq!(DEFAULT_MIMO_LAW_ID, "pinv_closed");
@@ -148,6 +149,7 @@ fn mimo_laws_are_listed_apart_from_single_output_ones() {
             ("nearly independent drives".to_string(), true),
             ("Broyden congruence".to_string(), true),
             ("Tikhonov at the L-curve corner".to_string(), true),
+            ("optimal diagonal".to_string(), true),
             ("misbehaving multiple-output fixture".to_string(), false),
             ("zero drive".to_string(), false),
         ]
@@ -173,6 +175,10 @@ fn each_built_in_mimo_manifest_equals_its_law_files() {
         (BuiltinMimo::OpenLoop, "hertzforge_law_mimo_open_loop"),
         (BuiltinMimo::ShapeConstrained, "hertzforge_law_mimo_shape"),
         (BuiltinMimo::BuzzMatched, "hertzforge_law_mimo_buzz"),
+        (
+            BuiltinMimo::OptimalDiagonal,
+            "hertzforge_law_mimo_optimal_diagonal",
+        ),
     ] {
         let bytes = std::fs::read(law_file(file)).expect("readable");
         let law = host
@@ -330,4 +336,32 @@ fn the_arming_gate_applies_to_mimo_laws_alike() {
     cat.record_check(&record).expect("the record is written");
     let zero = cat.entry(&zero.id).expect("still listed");
     assert_eq!(may_arm_on_hardware(&zero), Ok(()));
+}
+
+/// A law that can stop early is told how long the controller allows, and stops inside it.
+#[test]
+fn a_built_in_law_is_built_with_the_budgets_of_the_run() {
+    let scratch = Scratch::new("mimo-budgets");
+    let cat = open(scratch.path());
+    let small = Small::new();
+    let factory = cat
+        .resolve_mimo(&LawChoice::new("optimal_diagonal", Vec::new()), 3)
+        .expect("resolves");
+    let response = small.setup.reference.clone();
+    let last = HermitianStack::zeros(small.setup.lines, 2);
+    let mut inputs = small.inputs(&response);
+    inputs.last_drive = Some(&last);
+    let cut = |budget: Duration| {
+        let mut law = factory
+            .build(&small.setup, LawBudgets::same(budget))
+            .expect("builds");
+        let out = law.seed(&inputs).expect("a drive");
+        let d = out.diagnostics.iter().find(|d| d.key == "lines_cut_short");
+        match d.map(|d| &d.data) {
+            Some(hertzforge_sdm::law::DiagnosticData::Scalar(v)) => *v,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(cut(Duration::from_secs(600)), 0.0);
+    assert_eq!(cut(Duration::ZERO), 12.0);
 }

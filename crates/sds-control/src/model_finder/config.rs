@@ -9,6 +9,7 @@
 use super::ceiling::Typed;
 use crate::mimo::adapter::{config_of, params_of, reference_on_grid};
 use crate::mimo::model::Stated;
+use crate::mimo::saved_settings;
 use crate::mimo::setup::{self, LawInfo, MimoSetup, Reference, SetupContext};
 use crate::protocol::{num, MethodError};
 use crate::shock::config::Obj;
@@ -238,6 +239,9 @@ pub fn parse(
     kind: &str,
     law_of: &dyn Fn(&str) -> Option<LawInfo>,
 ) -> Result<(WireFinder, Report), MethodError> {
+    let (config, renamed) =
+        saved_settings::read(config, "/law", "law_param_unknown", "config.law.params");
+    let config = &*config;
     let c = Obj::of(config, "config")?;
     only(
         &c,
@@ -299,6 +303,7 @@ pub fn parse(
             )
         })?;
     let mut report = Report::default();
+    report.warnings.extend(renamed);
     let mut series: Vec<(String, MimoSetup)> = Vec::with_capacity(list.len());
     for (k, item) in list.iter().enumerate() {
         let s = Obj::of(item, &format!("config.series[{k}]"))?;

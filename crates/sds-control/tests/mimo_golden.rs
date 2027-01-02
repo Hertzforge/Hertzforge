@@ -998,5 +998,8 @@ fn the_catalog_marks_the_settings_of_the_frf_update() {
             seen += usize::from(ours && updates);
         }
     }
-    assert_eq!(seen, 30, "three settings on each of the ten built-in laws");
+    assert_eq!(
+        seen, 33,
+        "three settings on each of the eleven built-in laws"
+    );
 }
