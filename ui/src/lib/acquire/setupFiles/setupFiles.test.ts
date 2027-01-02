@@ -241,7 +241,12 @@ describe('the shared setup bar on every test', () => {
 				expect(p, module).not.toBeNull();
 				expect(host.key(), module).toBe(before);
 				expect(p!.vetting.config.length > 0, module).toBe(!exact);
-				expect(p!.vetting.config).toEqual(configDifferences(config, ours));
+				// a list too long for the panel names what the screen leaves out in its first line
+				const said = p!.vetting.config.join('\n');
+				for (const line of configDifferences(config, ours)) {
+					const left = /^(.*): in the setup \((.*)\); this screen does not keep it$/.exec(line);
+					expect(said.includes(line) || (!!left && said.includes(`${left[1]} (${left[2]})`)), `${module}: ${line}`).toBe(true);
+				}
 				expect(files.confirm()).toBe(true);
 			} else expect(exact, module).toBe(true);
 			if (module === 'mimo_random' || module === 'mimo_mixed') {
