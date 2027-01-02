@@ -77,7 +77,7 @@ describe('the screen', () => {
 
 	it('opens with the parts table on the Parts page and each per-part plot asking for its page parts', () => {
 		const l = defaultMixedScreen();
-		expect(l.pages.map((p) => p.name)).toEqual(['Control', 'Parts', 'Tones', 'Narrowbands', 'Drive', 'Identification', 'Law']);
+		expect(l.pages.map((p) => p.name)).toEqual(['Control', 'Parts', 'Tones', 'Narrowbands', 'Drive', 'Law']);
 		const parts = l.pages[1];
 		expect(parts.panels.some((p) => p.kind === 'card' && p.card === 'parts')).toBe(true);
 		expect(l.dock.cards.find((c) => c.kind === 'parts')?.shown).toBe(false);

@@ -401,6 +401,7 @@ mod tests {
                 rms: None,
                 unit: "g".into(),
                 overload: false,
+                range_overload: false,
             })
             .collect()
     }

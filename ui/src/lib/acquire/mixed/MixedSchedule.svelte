@@ -32,7 +32,7 @@
 	</div>
 	<div class="stack">
 	<section class="aq-panel" aria-labelledby="ms-id" data-testid="mixed-identification">
-		<div class="aq-head"><h2 id="ms-id">Identification</h2><span class="aq-sub">A broadband noise burst gives the floor law the response to the drive and each tone its feed-forward at its frequency.</span></div>
+		<div class="aq-head"><h2 id="ms-id">Identification</h2><span class="aq-sub">A broadband noise burst, flat in the floor's band, gives the floor law the response to the drive and each tone its feed-forward at its frequency.</span></div>
 		<div class="aq-fields">
 			<NumberField id="ms-lvl" label="Steps up to" unit="dB" step={1} value={p.level_db} onchange={(v) => (p.level_db = v ?? NaN)} errors={errs('control.pretest.level_db')} disabled={locked} testid="mixed-pretest-level" help="Of the control response against the floor's reference. Usual: -20 dB." />
 			<NumberField id="ms-avg" label="Averages" integer step={1} min={1} value={p.averages} onchange={(v) => (p.averages = v ?? NaN)} errors={errs('control.pretest.averages')} disabled={locked} testid="mixed-pretest-averages" help="Loops the identification measures over. Usual: 4." />
@@ -40,7 +40,6 @@
 			<NumberField id="ms-max" label="At most" unit="V rms" nullable="No cap" fallback={1} step={0.1} min={0} value={p.max_vrms} onchange={(v) => (p.max_vrms = v)} errors={errs('control.pretest.max_vrms')} disabled={locked} testid="mixed-pretest-max" />
 			<NumberField id="ms-coh" label="Coherence floor" step={0.05} min={0} max={1} value={c.coherence_floor} onchange={(v) => (c.coherence_floor = v ?? NaN)} errors={errs('control.coherence_floor')} disabled={locked} testid="mixed-coherence-floor" help="The band coherence identification must reach. Below it the run holds and never drives at test level. Usual: 0.5." />
 		</div>
-		<label class="check"><input type="checkbox" bind:checked={p.shaped} disabled={locked} data-testid="mixed-pretest-shaped" /> Shape the burst like the floor's reference</label>
 		<label class="check"><input type="checkbox" bind:checked={c.review_after_sysid} disabled={locked} data-testid="mixed-review" /> Hold for review after identification: nothing plays until you proceed</label>
 		{#if dry}<p class="aq-small aq-muted" data-testid="mixed-identification-derived">Identification measures for {dry.identification_s} s.</p>{/if}
 	</section>

@@ -66,7 +66,7 @@
 						<th>Moves</th>
 						<th>Frequency</th>
 						{#if !tones}<th>Width</th>{/if}
-						<th>Window</th>
+						<th class="wide">Window</th>
 						<th></th>
 					</tr>
 				</thead>
@@ -84,6 +84,7 @@
 									<option value="sweep">Sweeps</option>
 									<option value="follow">Follows</option>
 								</select>
+								<span class="aq-small summary narrow">{r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</span>
 							</td>
 							<td class="freq">
 								{#if s.kind === 'fixed'}
@@ -122,7 +123,7 @@
 									</select>
 								</td>
 							{/if}
-							<td class="aq-small summary">{r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</td>
+							<td class="aq-small summary wide">{r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</td>
 							<td class="acts">
 								<RowArrow open={!!open[r.id]} row={i + 1} holds="limits and when it plays" onclick={() => (open[r.id] = !open[r.id])} testid="mmix-{table}-{i}-more" />
 								<button class="btn ghost sm" disabled={locked} onclick={() => mm.removePart(r.id)} aria-label="Remove {r.name}" data-testid="mmix-{table}-{i}-remove">Remove</button>
@@ -250,6 +251,7 @@
 <style>
 	.parts {
 		min-width: 0;
+		container: mmix-parts / inline-size;
 	}
 
 	.pt td {
@@ -281,6 +283,10 @@
 	.summary {
 		color: var(--text-3);
 		white-space: nowrap;
+	}
+
+	.summary.narrow {
+		display: none;
 	}
 
 	.acts {
@@ -315,5 +321,26 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+
+	/* on a laptop beside the open panes the boxes of a cell go on a second line and a row's window
+	   under how it moves, so the table fits */
+	@container mmix-parts (max-width: 740px) {
+		.pt :global(:is(th, td)) {
+			padding-inline: 4px;
+		}
+
+		.freq {
+			white-space: normal;
+		}
+
+		.pt .wide {
+			display: none;
+		}
+
+		.summary.narrow {
+			display: block;
+			margin-top: 2px;
+		}
 	}
 </style>

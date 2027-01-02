@@ -3847,6 +3847,7 @@ export class AppState {
 		const mixedPopout = config.popout && config.popoutTest === 'mixed';
 		this.mixedViews = new MixedViewsState(this.control, {
 			setupTitle: () => this.mixed.status?.title ?? (config.popout ? null : this.mixed.setup.title),
+			...(config.popout ? {} : { run: () => this.mixed.status }),
 			showing: () => mixedPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mixed' && this.mixed.step === 'run'),
 			page: mixedPopout ? config.page : null,
 			runId: () => this.mixed.status?.run_id ?? null,

@@ -309,7 +309,7 @@ impl Service {
         conn: &Conn,
         start: bool,
     ) -> Result<Value, MethodError> {
-        let (run, plan, hardware, tbl, revision, devices) = {
+        let (run, plan, hardware, tbl, revision, devices, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mimo_mixed.clone().ok_or_else(not_configured)?;
@@ -320,17 +320,14 @@ impl Service {
                     "This run has finished; reset or configure again to run.",
                 ));
             }
-            // Another module's live run refuses; this run's own arm does not refuse
-            // its start (the state check below decides that).
-            if inner.any_live() && !(start && v.state == State::Armed) {
-                inner.run_active()?;
-            }
-            if inner.sim_running() {
-                return Err(refuse(
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
+            // Anything live refuses, a calibration included; this run's own arm alone
+            // does not refuse its start.
+            let beside = if start && v.state == State::Armed {
+                super::Beside::MimoMixed
+            } else {
+                super::Beside::Nothing
+            };
+            let starting = inner.starting(beside, &run.id)?;
             if !(v.state == State::Configured || (v.state == State::Armed && start)) {
                 return Err(wrong_state(&v, if start { "Starting" } else { "Arming" }));
             }
@@ -369,6 +366,7 @@ impl Service {
                 inner.table.table.clone(),
                 inner.table.revision,
                 inner.stations.devices().to_vec(),
+                starting,
             )
         };
         // The laws, looked up afresh: on hardware each role's law must clear its

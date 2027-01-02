@@ -150,6 +150,20 @@ describe('a run of each kind', () => {
 		await mixed.abort();
 	});
 
+	it('says at the hold what the identification predicts, channel by channel, and nothing before', async () => {
+		const { mixed } = await screen();
+		combined(mixed);
+		expect(await mixed.apply()).toBe(true);
+		expect(mixed.status?.review).toBeUndefined();
+		expect(await mixed.start()).toBe(true);
+		await until(() => mixed.status?.state === 'review');
+		const review = mixed.status!.review!;
+		expect(review.rows.find((r) => r.control)!.rms).toBeCloseTo(mixed.served!.derived!.reference.total_rms_g, 3);
+		expect(review.controls).toContain(review.rows.find((r) => r.control)!.channel);
+		expect(Object.values(review.counts).reduce((a, n) => a + n, 0)).toBe(review.rows.length);
+		await mixed.abort();
+	});
+
 	it('the combined test: floor alone first, then every part; a part off and on; hold; manual level; adjust; stop', async () => {
 		const { client, mixed } = await screen();
 		combined(mixed);

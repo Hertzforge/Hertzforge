@@ -88,6 +88,12 @@
 		});
 	}
 
+	/** A part's bands and window, which its details set. */
+	function folded(r: MixedToneDraft | MixedBandDraft): string {
+		const bands = 'own_bands' in r && !r.own_bands ? "Floor's bands" : `±${r.alarm_db[1]} / ±${r.abort_db[1]} dB`;
+		return `${bands}; ${r.window.on_s} s to ${r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}`;
+	}
+
 	const pickedCount = $derived(sel.rows.length);
 
 	/** A file's parts take the table's place; more than the table holds is refused. */
@@ -132,10 +138,9 @@
 					{#if tones}
 						<th>Amplitude</th>
 					{:else}
-						<th class="num">Level</th>
-						<th>Width</th>
+						<th>Level, width</th>
 					{/if}
-					<th>Bands, window</th>
+					<th class="wide">Bands, window</th>
 					<th></th>
 				</tr>
 			</thead>
@@ -156,6 +161,7 @@
 								<option value="sweep">Sweeps</option>
 								<option value="follow">Follows</option>
 							</select>
+							<span class="aq-small summary narrow">{folded(r)}</span>
 						</td>
 						<td class="freq">
 							{#if s.kind === 'fixed'}
@@ -189,8 +195,8 @@
 							</td>
 						{:else}
 							{@const b = r as MixedBandDraft}
-							<td><NumberField compact id="{table}-{i}-lv" digits={4} label="Level, row {i + 1}" unit="g²/Hz" value={b.level_g2_hz} min={0} errors={E[key(i, 'level')] ?? []} onchange={(v) => set(i, 'level_g2_hz', (x) => ((x as MixedBandDraft).level_g2_hz = num(v)))} disabled={locked} testid="mixed-{table}-{i}-level" /></td>
 							<td class="width">
+								<NumberField compact id="{table}-{i}-lv" digits={4} label="Level, row {i + 1}" unit="g²/Hz" value={b.level_g2_hz} min={0} errors={E[key(i, 'level')] ?? []} onchange={(v) => set(i, 'level_g2_hz', (x) => ((x as MixedBandDraft).level_g2_hz = num(v)))} disabled={locked} testid="mixed-{table}-{i}-level" />
 								<NumberField compact digits={4} id="{table}-{i}-w" label="Width, row {i + 1}" unit={b.width.by === 'hz' ? 'Hz' : undefined} value={b.width.by === 'hz' ? b.width.hz : b.width.share} min={0} errors={E[key(i, 'width')] ?? []} onchange={(v) => set(i, b.width.by === 'hz' ? 'width.hz' : 'width.share', (x) => ((x as MixedBandDraft).width[b.width.by === 'hz' ? 'hz' : 'share'] = num(v)))} disabled={locked} testid="mixed-{table}-{i}-width" />
 								<select class="field sm" value={b.width.by} disabled={locked} aria-label="Width in, row {i + 1}" onchange={(e) => set(i, 'width.by', (x) => ((x as MixedBandDraft).width.by = e.currentTarget.value as 'hz' | 'share'))} data-testid="mixed-{table}-{i}-widthby">
 									<option value="hz">Hz</option>
@@ -198,18 +204,18 @@
 								</select>
 							</td>
 						{/if}
-						<td class="aq-small summary" data-testid="mixed-{table}-{i}-folded">{!tones && !(r as MixedBandDraft).own_bands ? "Floor's bands" : `±${r.alarm_db[1]} / ±${r.abort_db[1]} dB`}; {r.window.on_s} s to {r.window.off_s === null ? 'the end' : `${r.window.off_s} s`}</td>
+						<td class="aq-small summary wide" data-testid="mixed-{table}-{i}-folded">{folded(r)}</td>
 						<td>
 							<RowArrow open={!!open[r.id]} row={i + 1} holds="limits and when it plays" onclick={() => (open[r.id] = !open[r.id])} testid="mixed-{table}-{i}-more" />
 						</td>
 					</tr>
 					{#if f.length}
-						<tr class="findings"><td></td><td colspan="10"><Findings items={f} /></td></tr>
+						<tr class="findings"><td></td><td colspan="9"><Findings items={f} /></td></tr>
 					{/if}
 					{#if open[r.id]}
 						<tr class="details" data-testid="mixed-{table}-{i}-details">
 							<td></td>
-							<td colspan="10">
+							<td colspan="9">
 								<div class="aq-fields">
 									{#if s.kind === 'fixed'}
 										<div class="sel">
@@ -278,6 +284,7 @@
 <style>
 	.parts {
 		min-width: 0;
+		container: mixed-parts / inline-size;
 	}
 
 	.pt td {
@@ -322,6 +329,10 @@
 	.summary {
 		color: var(--text-3);
 		white-space: nowrap;
+	}
+
+	.summary.narrow {
+		display: none;
 	}
 
 	.pt select.of {
@@ -412,5 +423,26 @@
 		align-items: center;
 		gap: 6px;
 		font-size: var(--text-xs);
+	}
+
+	/* on a laptop beside the open panes a row's bands and window go under how it moves, so the table fits */
+	@container mixed-parts (max-width: 960px) {
+		.pt :global(:is(th, td)) {
+			padding-inline: 4px;
+		}
+
+		.pt .wide {
+			display: none;
+		}
+
+		.summary.narrow {
+			display: block;
+			margin-top: 2px;
+			white-space: normal;
+		}
+
+		.pt :global(input.id) {
+			width: 3.6em;
+		}
 	}
 </style>

@@ -7,13 +7,15 @@
  * the residual the floor and the narrowbands are judged on, each against the reference with its
  * alarm and abort lines), Parts (the parts table beside each part's frequency), Tones (each tone's
  * amplitude against its target and bands), Narrowbands (each band's level in its own moving frame
- * against its widened bands), Drive, Identification and Law. The per-part plots (amplitude,
- * frequency, level) take a part choice; the service resolves it on every frame.
+ * against its widened bands), Drive, Law and, apart from them, System ID (`MIXED_SYSID`). The
+ * per-part plots (amplitude, frequency, level) take a part choice; the service resolves it on every
+ * frame. A layout kept with the Identification page screens once opened with loses it: System ID
+ * draws its plots.
  */
 
 import type { MixedLiveQuantity, MixedSubscribePlot } from '$lib/protocol/mixed';
 import type { ChannelSelector } from '$lib/protocol/types';
-import { pulsePlotTypes, pulseScreenLayout, type PulseScreenSpec } from '../pulse/pulseScreen';
+import { pulsePlotTypes, pulseScreenLayout, pulseSysid, renewPages, type PulseScreenSpec } from '../pulse/pulseScreen';
 import type { PulsePageSet } from '../pulse/pulseLayout';
 import type { PartSelector, PlotType } from '../plots/types';
 import { layoutKey, lastLayoutKey } from '../display/layout';
@@ -27,7 +29,7 @@ export type MixedPageKind = 'control' | 'parts' | 'tones' | 'bands' | 'drive' | 
 export const MIXED_PAGE_KINDS: MixedPageKind[] = ['control', 'parts', 'tones', 'bands', 'drive', 'responses', 'identification', 'law', 'time'];
 
 /** The pages a new layout starts with. */
-export const MIXED_DEFAULT_PAGES: MixedPageKind[] = ['control', 'parts', 'tones', 'bands', 'drive', 'identification', 'law'];
+export const MIXED_DEFAULT_PAGES: MixedPageKind[] = ['control', 'parts', 'tones', 'bands', 'drive', 'law'];
 
 export const MIXED_PAGE_WORDS: Record<MixedPageKind, string> = {
 	control: 'Control',
@@ -79,7 +81,9 @@ export const MIXED_PAGES: PulsePageSet<MixedPageKind, MixedLiveQuantity> = {
 	maxPages: MAX_MIXED_PAGES,
 	defaults: MIXED_DEFAULT_PAGES,
 	channelQuantities: MIXED_CHANNEL_QUANTITIES,
-	channels: {}
+	channels: {},
+	// System ID draws it, with the samples it is read from
+	former: [{ name: 'Identification', quantities: ['identification', 'coherence'], now: [] }]
 };
 
 /** Mixed Mode's screen: its plot types, cards and first pages. */
@@ -101,7 +105,7 @@ export const MIXED_SCREEN: PulseScreenSpec<MixedPageKind, MixedLiveQuantity> = {
 		['law', { words: 'Law Values', help: "The floor law's and each tone law's values on their last calls.", group: 'numbers' }],
 		['readings', { words: 'Readings', help: 'The run in numbers, a row for each part that is on.', group: 'numbers' }]
 	],
-	cards: ['run', 'level', 'parts', 'inputs', 'law', 'log'],
+	cards: ['run', 'level', 'parts', 'inputs', 'law', 'log', 'review'],
 	pageCards: { parts: ['parts'] },
 	selectors: ['all', 'control', 'limited']
 };
@@ -111,6 +115,9 @@ export const MIXED_PLOT_TYPES: PlotType[] = pulsePlotTypes(MIXED_SCREEN).map((t)
 	const parts = MIXED_PART_QUANTITIES[t.id as MixedLiveQuantity];
 	return parts ? { ...t, parts } : t;
 });
+
+/** The System ID page: a pulse test's, its gain under Mixed Mode's own name. Mixed Mode's samples are the controls'. */
+export const MIXED_SYSID = pulseSysid(MIXED_PLOT_TYPES, 'identification', 'control');
 
 /** A layout of these pages, each per-part plot asking for its page's parts. */
 export function mixedScreenLayout(pages: readonly { name: string; kind: MixedPageKind }[], rate = MIXED_DEFAULT_RATE, aspect = DEFAULT_ASPECT): ScreenLayout {
@@ -162,7 +169,9 @@ export function mixedHooks(feed: { method: string; topic: string }): ScreenHooks
 		types: MIXED_PLOT_TYPES,
 		cards: MIXED_SCREEN.cards,
 		defaultLayout: (aspect) => defaultMixedScreen(aspect),
+		renew: (layout, aspect) => renewPages(MIXED_SCREEN, MIXED_PLOT_TYPES, layout, aspect),
 		legacy: { key: (title) => layoutKey('mixed', title), last: lastLayoutKey('mixed'), read: () => null },
-		feed: { method: feed.method, topic: feed.topic, params: mixedSubscription }
+		feed: { method: feed.method, topic: feed.topic, params: mixedSubscription },
+		sysid: MIXED_SYSID
 	};
 }

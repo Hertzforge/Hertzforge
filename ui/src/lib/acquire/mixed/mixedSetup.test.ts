@@ -49,6 +49,15 @@ function sorted(v: unknown): unknown {
 	return v;
 }
 
+describe('identification noise shaped like the reference', () => {
+	it('is not asked for: a setup saved with it opens, and is sent without it, as it always ran', () => {
+		const saved = protocolConfig();
+		saved.control!.pretest = { averages: 6, level_db: -18, max_vrms: 1, start_vrms: 0.02, shaped: true };
+		const sent = toMixedConfig(fromMixedConfig(saved), laws);
+		expect(sent.control!.pretest).toEqual({ ...saved.control!.pretest, shaped: false });
+	});
+});
+
 describe('an alarm band no narrower than its abort band', () => {
 	it('is marked on each part that has one, as the seed that brought it said, and not on one that is narrower', () => {
 		const d = defaultMixedSetup();

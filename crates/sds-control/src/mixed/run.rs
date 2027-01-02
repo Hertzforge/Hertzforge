@@ -32,9 +32,10 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::check_burst::{BurstEnd, CheckBurst};
 use hertzforge_mixed::service::law_records::MixedLawRecord;
 use hertzforge_mixed::{
-    LawRole, MixedAdjustRefusal, MixedConfig, MixedDisplay, MixedEventKind, MixedLawFactories,
-    MixedOutcome, MixedService, MixedState, MixedStatus, PartKind,
+    IdentPreview, LawRole, MixedAdjustRefusal, MixedConfig, MixedDisplay, MixedEventKind,
+    MixedLawFactories, MixedOutcome, MixedService, MixedState, MixedStatus, PartKind,
 };
+use hertzforge_random::service::review::{Answer, Measured};
 use hertzforge_random::RunMode;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -370,6 +371,8 @@ struct Actor {
     svc: Option<MixedService>,
     lock: Option<hertzforge_station::lock::LockGuard>,
     view: MixedView,
+    /// The channel table the run was armed on.
+    table: ChannelTable,
     forwarded: usize,
     stop: Option<(&'static str, String)>,
     stop_at_t: Option<f64>,
@@ -424,6 +427,7 @@ pub fn spawn(
             stop: None,
             stop_at_t: None,
             t_before: None,
+            table: ChannelTable::new(),
             last_publish: None,
             history_end: 0,
             pace,
@@ -1001,6 +1005,7 @@ impl Actor {
             spectra_at_full: false,
         });
 
+        self.table = ctx.table.clone();
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
@@ -1044,24 +1049,56 @@ impl Actor {
         // 2026-12-12: "it should be displaying the data as it comes in").
         let band = self.plan.core.floor().and_then(|f| f.band());
         let shared = self.shared.clone();
-        let base = self.view.clone();
+        let mut v = self.view.clone();
+        // The history holds the controls in the table's order, the preview in the set's.
+        let set = &self.plan.core.control.channels;
+        let order: Vec<usize> = (self.table.channels.iter())
+            .filter(|c| c.enabled && c.role == ChannelRole::Control)
+            .filter_map(|c| set.iter().position(|s| s.channel_index == c.index))
+            .collect();
         let Some(svc) = self.svc.as_mut() else {
             self.fault("the run lost its station before identification");
             return;
         };
         let grid = svc.display().grid;
-        svc.set_ident_preview(Box::new(move |frf| {
-            let mut v = base.clone();
-            let d = hertzforge_mixed::MixedDisplay {
-                grid,
-                identification: Some(frf),
-                ..Default::default()
-            };
-            v.display = Some(Arc::new(view::on_band(d, band)));
-            shared.publish(v);
+        let fs = svc.sample_rate_hz();
+        // The simulator takes the time it says, so its identification can be watched too.
+        let mut pace = (v.station.kind == "sim").then(|| Pace::new(self.plan.sim_speed));
+        // The test's own history follows on from the identification's.
+        let played = Arc::new(AtomicU64::new(self.history_end));
+        let (end, mut told) = (played.clone(), Instant::now());
+        svc.set_ident_preview(Box::new(move |p| match p {
+            IdentPreview::Samples(controls) => {
+                let frames = order.iter().map(|&i| controls[i].len()).min().unwrap_or(0);
+                let block: Vec<f32> = (0..frames)
+                    .flat_map(|k| order.iter().map(move |&i| controls[i][k] as f32))
+                    .collect();
+                let mut at = end.load(Ordering::Relaxed);
+                if let (Some(h), false) = (v.history.as_deref(), block.is_empty()) {
+                    h.follow(&mut at, &block, order.len());
+                    end.store(at, Ordering::Relaxed);
+                }
+                if told.elapsed() >= PUBLISH_PERIOD {
+                    told = Instant::now();
+                    shared.publish(v.clone());
+                }
+                if let Some(pace) = pace.as_mut() {
+                    std::thread::sleep(pace.wait(at as f64 / fs, Instant::now()));
+                }
+            }
+            IdentPreview::Estimate(frf) => {
+                let d = MixedDisplay {
+                    grid,
+                    identification: Some(frf),
+                    ..Default::default()
+                };
+                v.display = Some(Arc::new(view::on_band(d, band)));
+                shared.publish(v.clone());
+            }
         }));
         let r = svc.run_sysid(0);
         svc.clear_ident_preview();
+        self.history_end = played.load(Ordering::Relaxed);
         self.forward_log_now();
         #[cfg(debug_assertions)]
         stored_model::fault_injection::at(
@@ -1112,6 +1149,7 @@ impl Actor {
         self.ident_facts();
         self.keep_identification();
         self.prerun_checks();
+        self.review_identification();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(false) => {
@@ -1506,6 +1544,59 @@ impl Actor {
                 crate::limit_review::row(Some(*channel), name, margins)
             })
             .collect();
+    }
+
+    /// The identification's review: into the state, and into the log (so the record) whole.
+    fn review_identification(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let Some(frf) = svc.frf() else { return };
+        let held_model = svc.model_held();
+        let heard: Vec<(u32, Measured)> = if let Some(own) = svc.identified() {
+            let s = &own.spectra;
+            (s.channels.iter().enumerate())
+                .map(|(i, c)| (*c, Measured::of(s, i, svc.band())))
+                .collect()
+        } else if let (true, Ok(m)) = (held_model, self.seat.response()) {
+            // A model's own gain, with nothing known of the noise.
+            (m.channels.iter().enumerate())
+                .filter(|(i, _)| m.known[*i])
+                .map(|(i, c)| {
+                    let gain = m.h[i].iter().map(|h| h.0 * h.0 + h.1 * h.1).collect();
+                    let measured = Measured {
+                        answer: Answer::NotMeasured,
+                        snr_db: None,
+                        gain,
+                        noise: Vec::new(),
+                    };
+                    (*c, measured)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let Some(review) = super::review::review(
+            &self.plan.core,
+            &self.view.parts,
+            &self.table.channels,
+            &self.view.channels,
+            super::review::Plant {
+                frf: &frf,
+                df_hz: svc.display().grid.df_hz,
+                band: svc.band(),
+                margins: &svc.limit_margins(),
+                heard: &heard,
+                held_model,
+            },
+        ) else {
+            return;
+        };
+        let shown = review.to_json();
+        self.shared.add_log_data(
+            "note",
+            format!("identification review: {}", review.summary()),
+            Some(json!({"action": "identification_review", "review": shown})),
+        );
+        self.view.review = Some(Arc::new(shown));
     }
 
     fn ender(&self) -> String {

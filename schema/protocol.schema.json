@@ -2340,7 +2340,7 @@
                "psd_zero", "band_zero",
                "alarm_wider_than_abort",
                "n_pts_not_power_of_two", "band_above_grid", "too_few_lines",
-               "levels_empty", "levels_not_ascending", "dwell_missing",
+               "levels_empty", "levels_not_ascending", "dwell_missing", "member_unknown",
                "last_dwell_ignored", "level_above_spec", "scale_above_spec",
                "no_time_at_full_level",
                "not_a_schedule_level",
@@ -14609,6 +14609,10 @@
         "notch": {
           "type": "boolean"
         },
+        "notch_channel": {
+          "type": "integer",
+          "minimum": 0
+        },
         "identification": {
           "oneOf": [
             {
@@ -14709,6 +14713,9 @@
         },
         "overload": {
           "type": "boolean"
+        },
+        "range_overload": {
+          "const": true
         }
       }
     },
@@ -14746,7 +14753,7 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "const": "overload"
+              "enum": ["overload", "range_overload"]
             },
             "channel": {
               "type": "integer",
@@ -14966,6 +14973,10 @@
         },
         "notch": {
           "type": "boolean"
+        },
+        "notch_channel": {
+          "type": "integer",
+          "minimum": 0
         },
         "alarm": {
           "type": "boolean"
@@ -15510,6 +15521,10 @@
         "notch": {
           "type": "boolean"
         },
+        "notch_channel": {
+          "type": "integer",
+          "minimum": 0
+        },
         "alarm": {
           "type": "boolean"
         },
@@ -16022,7 +16037,7 @@
     "mixedTotal": {"type": "object", "additionalProperties": false, "properties": {"rms_g": {"type": ["number", "null"]}, "reference_rms_g": {"type": "number"}, "drive_vpk": {"type": ["number", "null"]}, "drive_vrms": {"type": ["number", "null"]}}, "required": ["rms_g", "reference_rms_g", "drive_vpk", "drive_vrms"]},
     "mixedPhase": {"enum": ["idle", "feasibility_blocked", "armed", "sysid", "coherence_gate", "floor_only", "engaged", "full_level", "awaiting_review", "ramping_down", "stopped", "aborted", "coherence_hold", "model_check", "check_burst"]},
     "mixedRoleState": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "string"}, "sha256": {"type": ["string", "null"]}, "misses": {"type": "integer", "minimum": 0}, "capped": {"type": "integer", "minimum": 0}, "live": {"type": "object", "additionalProperties": {"type": "number"}}}, "required": ["id", "name", "version", "sha256", "misses", "capped", "live"]},
-    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"alarms_off_db": {"$ref": "#/$defs/levelsOff"}, "aborts_off_db": {"$ref": "#/$defs/levelsOff"}, "run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"], "properties": {"limits": {"type": "array", "items": {"$ref": "#/$defs/limitReview"}}}}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"type": ["object", "null"]}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}, "open_holds": {"$ref": "#/$defs/modelOpenHolds"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
+    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"alarms_off_db": {"$ref": "#/$defs/levelsOff"}, "aborts_off_db": {"$ref": "#/$defs/levelsOff"}, "run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"], "properties": {"limits": {"type": "array", "items": {"$ref": "#/$defs/limitReview"}}}}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"type": ["object", "null"]}, "review": {"$ref": "#/$defs/identificationReview"}, "record": {"$ref": "#/$defs/runRecordRef"}, "model": {"$ref": "#/$defs/mimoModel"}, "open_holds": {"$ref": "#/$defs/modelOpenHolds"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
     "mixedConfigureResult": {"type": "object", "additionalProperties": false, "properties": {"state": {"$ref": "#/$defs/mixedState"}, "derived": {"$ref": "#/$defs/mixedDerived"}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}}, "required": ["state", "derived", "warnings"]},
     "mixedQuantity": {"enum": ["control", "control_error", "residual", "drive", "response", "time", "spectrogram", "coherence", "identification", "amplitude", "frequency", "level", "law", "readings"]},
     "mixedSubscribePlot": {"type": "object", "additionalProperties": false, "required": ["id", "quantity"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "quantity": {"$ref": "#/$defs/mixedQuantity"}, "channels": {"oneOf": [{"enum": ["all", "control", "limited"]}, {"type": "array", "items": {"type": "integer", "minimum": 0}}, {"type": "null"}]}, "parts": {"oneOf": [{"enum": ["all", "tones", "bands"]}, {"type": "array", "items": {"type": "string", "minLength": 1}}, {"type": "null"}]}, "points": {"type": ["integer", "null"], "minimum": 64, "maximum": 8192}, "window_s": {"type": ["number", "null"], "minimum": 0.001, "maximum": 600}}, "allOf": [{"if": {"properties": {"quantity": {"const": "time"}}}, "then": {"properties": {"window_s": {"maximum": 60}}}}, {"if": {"properties": {"quantity": {"const": "spectrogram"}}}, "then": {"properties": {"window_s": {"minimum": 5}, "points": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"enum": ["time", "spectrogram"]}}}}, "then": {"properties": {"window_s": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"enum": ["response", "time", "spectrogram"]}}}}, "then": {"properties": {"channels": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"enum": ["amplitude", "frequency", "level"]}}}}, "then": {"properties": {"parts": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"const": "time"}}}}, "then": {"properties": {"points": {"type": "null"}}}}]},

@@ -865,6 +865,21 @@ async fn a_stop_in_the_middle_of_a_long_loop_starts_down_at_the_next_block() {
         "the drive was still at full level {drop_s:.2} s after the stop"
     );
 
+    // The log: the request where it was asked for, not at the end of the loop.
+    let asked: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["data"]["action"] == "stop")
+        .collect();
+    assert_eq!(asked.len(), 1, "the request is logged once: {asked:?}");
+    assert_eq!(asked[0]["text"], "stop requested by Shell (controller)");
+    let late_s = asked[0]["at_unix"].as_f64().unwrap() - t0_unix;
+    let late_frames_s = (asked[0]["frame"].as_u64().unwrap() as f64 - req_frame) / fs;
+    println!("the request is in the log at +{late_s:.3} s, frame +{late_frames_s:.3} s");
+    assert!(
+        late_s < 0.6 && late_frames_s < 0.6,
+        "the request was logged {late_s:.2} s after it was made, {late_frames_s:.2} s of frames"
+    );
+
     // The rest as before: through ramping down, the full-level record kept.
     let phases = phase_changes(&log);
     assert_stopped_through_ramp_down(&phases, &kept_whys(&folder), &end);

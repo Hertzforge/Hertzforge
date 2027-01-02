@@ -39,6 +39,8 @@ const DT9837_TOP_RATE_HZ: f64 = 52_734.0;
 /// of one is moved up to the next it has, 8192 Hz to 8533.33 Hz.
 const NI_9234: &str = "9234";
 const NI_9234_TOP_RATE_HZ: f64 = 51_200.0;
+/// The largest whole number it divides by.
+const NI_9234_TOP_DIVISOR: f64 = 31.0;
 const NI_9234_DIVISORS: [f64; 12] = [
     25.0, 20.0, 16.0, 12.0, 10.0, 8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0,
 ];
@@ -943,11 +945,8 @@ impl Stations {
         match &self.selected {
             Selection::Sim => usual(f64::INFINITY),
             Selection::Dt9837 { .. } => usual(DT9837_TOP_RATE_HZ),
-            Selection::Ni { devices } => {
-                // One clock runs the selection, so one such module sets the rates of all.
-                let divides =
-                    |d: &DiscoveredDevice| devices.contains(&d.id) && d.product.contains(NI_9234);
-                if self.devices().iter().any(divides) {
+            Selection::Ni { .. } => {
+                if self.divides_one_clock() {
                     let rates = NI_9234_DIVISORS.iter();
                     rates.map(|n| NI_9234_TOP_RATE_HZ / n).collect()
                 } else {
@@ -975,6 +974,27 @@ impl Stations {
                 rates
             }
         }
+    }
+
+    /// Whether an NI 9234 is in the selection. One clock runs the selection, so one such
+    /// module sets the rates of all.
+    fn divides_one_clock(&self) -> bool {
+        let Selection::Ni { devices } = &self.selected else {
+            return false;
+        };
+        self.devices()
+            .iter()
+            .any(|d| devices.contains(&d.id) && d.product.contains(NI_9234))
+    }
+
+    /// The rate the selected station runs at when `asked_hz` is asked of it, as far as it
+    /// is known before the arm programs it: `asked_hz` itself where no rule is.
+    pub fn runs_at_hz(&self, asked_hz: f64) -> f64 {
+        if !(asked_hz > 0.0 && self.divides_one_clock()) {
+            return asked_hz;
+        }
+        let n = (NI_9234_TOP_RATE_HZ / asked_hz + 1e-9).floor();
+        NI_9234_TOP_RATE_HZ / n.clamp(1.0, NI_9234_TOP_DIVISOR)
     }
 
     /// The `selected` object.
@@ -2313,7 +2333,19 @@ mod tests {
         for r in &rates {
             let n = 51_200.0 / r;
             assert!((n - n.round()).abs() < 1e-9 && n <= 31.0, "{r}");
+            assert_eq!(s.runs_at_hz(*r), *r, "a rate it has is the rate it runs at");
         }
+        // A rate it has not is moved up to the next one it has.
+        for (asked, n) in [
+            (8192.0, 6.0),
+            (7000.0, 7.0),
+            (1000.0, 31.0),
+            (60_000.0, 1.0),
+        ] {
+            assert_eq!(s.runs_at_hz(asked), 51_200.0 / n, "{asked}");
+        }
+        s.selected = Selection::Sim;
+        assert_eq!(s.runs_at_hz(8192.0), 8192.0);
     }
 
     #[test]

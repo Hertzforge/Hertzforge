@@ -92,6 +92,45 @@ async fn wait_twr(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> 
     c.events[i].data().clone()
 }
 
+/// A record that reads a hair over a station rate (rounded time stamps) runs at that
+/// rate with its samples as they are, and the log says so; one further off keeps its own.
+/// Asked 2048.00524 Hz, a station picks its next rate up and the arm is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reference_a_hair_over_a_station_rate_runs_at_the_station_rate() {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let text: String = (0..4096)
+        .map(|k| format!("{}\n", (k as f64 * 0.3).sin() * (-(k as f64) / 800.0).exp()))
+        .collect();
+    for (fs, runs_at) in [(2048.00524, 2048.0), (2050.0, 2050.0)] {
+        let reference = c
+            .ok("twr.reference.import", json!({"text": text, "fs_hz": fs}))
+            .await["reference"]
+            .clone();
+        let mut cfg = config(&reference["sha256"], "manual");
+        cfg["identification"]["band_hz"] = json!([20, 800]);
+        for given in [Value::Null, json!(2048)] {
+            if !given.is_null() && fs != 2048.00524 {
+                continue;
+            }
+            cfg["acquisition"] = json!({"fs_hz": given});
+            let done = c.ok("twr.configure", json!({"config": cfg})).await;
+            assert_eq!(
+                done["derived"]["grid"]["fs_hz"].as_f64(),
+                Some(runs_at),
+                "{done}"
+            );
+            let resampled = (done["warnings"].as_array().unwrap().iter())
+                .any(|w| w["reason"] == "reference_resampled");
+            assert!(!resampled, "{done}");
+            let log = c.ok("twr.log", json!({})).await.to_string();
+            let said = log.contains("the reference reads 2048.00524 Hz; it is taken at");
+            assert_eq!(said, runs_at == 2048.0, "{log}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sim_1_an_auto_run_completes_with_every_level_gated() {
     let schema = Schema::load();

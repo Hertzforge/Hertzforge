@@ -11,7 +11,7 @@
 	import ModelPage from '../model/ModelPage.svelte';
 	import ModelRun from '../model/ModelRun.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
-	import LimitReview from '../screen/LimitReview.svelte';
+	import IdentificationReview from '../screen/IdentificationReview.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
 	import type { RunOpen } from '../runOpen.svelte';
@@ -64,10 +64,12 @@
 				if (p.plot.channels === 'limited' && !limits) return 'This run has no limit channels.';
 				return 'Each input is drawn once the floor engages.';
 			case 'time':
-				return 'The samples are drawn once the floor engages.';
+				return 'The samples are drawn as identification starts.';
+			case 'spectrogram':
+				return 'The spectrum is drawn as identification starts.';
 			case 'coherence':
 			case 'identification':
-				return 'Drawn once identification is done.';
+				return 'Drawn as the identification burst plays.';
 			case 'amplitude':
 				return 'Each tone is drawn from when it first comes in.';
 			case 'level':
@@ -84,10 +86,7 @@
 
 {#snippet verbs()}<MixedRunVerbs {mixed} />{/snippet}
 
-{#snippet notes()}
-	<ModelRun model={mixed.model} {compact} />
-	{#if state === 'review' && !compact}<LimitReview limits={status?.identification?.limits} testid="mixed-limits" />{/if}
-{/snippet}
+{#snippet notes()}<ModelRun model={mixed.model} {compact} />{/snippet}
 
 {#snippet banner()}<ModelBanner model={mixed.model} {compact} />{/snippet}
 
@@ -104,6 +103,8 @@
 		<MixedInputsCard live={mixed.model.playing ? null : live} />
 	{:else if kind === 'log'}
 		<MixedLogCard log={mixed.log} />
+	{:else if kind === 'review'}
+		<IdentificationReview review={status?.review} />
 	{/if}
 {/snippet}
 
@@ -121,7 +122,8 @@
 	}}
 	{verbs}
 	feasibility={status?.feasibility ?? null}
-	review={mixed.model.holding ? null : 'The identified gain and its coherence are drawn; nothing plays until you proceed.'}
+	review={mixed.model.holding ? null : 'Nothing plays until you proceed.'}
+	found={mixed.model.holding ? null : (status?.review ?? null)}
 	{notes}
 	{banner}
 	over={mixed.model.page && !compact ? over : null}

@@ -78,6 +78,16 @@ band, its velocity and displacement, the velocity change, the peak-to-peak displ
 far the shoulders reach into the standard's quiet window. Shoulders that leave the quiet window are
 a warning, not an error: the test may run, and longer, lower shoulders bring it inside.
 
+**Where the velocity tolerance goes.** The standard measures the velocity change from 0.4 durations
+before the pulse to 0.1 after it, and that stretch takes in half a duration of shoulder, which pulls
+the other way. With rectangular shoulders four times the duration, a perfect pulse so reads 6.25%
+short, which leaves under 4 of the 10% of MIL-STD-810; longer shoulders take less.
+
+**A terminal-peak sawtooth may not pass.** Its drop is instant, and the correction stops at the top
+of the control band, so the samples at the drop stay off however many pulses are played: on the
+simulator a 6 ms one stalled at an error of 7.5% and failed the amplitude check just after the drop.
+Where the specification allows another shape, a haversine or a half-sine can be matched.
+
 **Scale the Test Spec** runs the pulse higher or lower: by a multiplier on its peak g (2x is +6 dB),
 or by dB. The peak stays as it was entered, so the original is kept in the setup; the run is of the
 scaled pulse, its tolerance band moves with it, and the setup, the run screen and the report say what
@@ -140,8 +150,10 @@ short against a 10% tolerance.
 
 The block does not follow the sample rate. The default 4 s holds 25 blocks of 8192 points at
 51.2 kHz, 12.5 at 25.6 kHz and 6.25 at 12.8 kHz, and fewer blocks make a noisier estimate: at a
-lower rate choose a shorter block or a longer identification. An identification shorter than two
-blocks is refused, which at the defaults is any rate under 4096 Hz.
+lower rate choose a shorter block or a longer identification. The blocks overlap by half, so 25
+blocks are 49 averages; under 10 averages the setup warns, with the length that would give 10. At the
+defaults that is a rate of 11 kHz and under. An identification shorter than two blocks is refused,
+which at the defaults is any rate under 4096 Hz.
 
 The block also bounds the record (see the margins under The Schedule), and the record bounds how close together
 pulses can be. At the defaults and 51.2 kHz the record is 16384 samples, 0.32 s, for a 3, 11 or

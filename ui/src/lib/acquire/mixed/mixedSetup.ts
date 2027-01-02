@@ -461,7 +461,7 @@ export function toMixedConfig(d: MixedDraft, laws: { floor: LawEntry | null; ton
 			drive_abort_vrms: finiteOrNull(c.drive_abort_vrms),
 			coherence_floor: c.coherence_floor,
 			review_after_sysid: c.review_after_sysid,
-			pretest: { averages: c.pretest.averages, level_db: c.pretest.level_db, max_vrms: finiteOrNull(c.pretest.max_vrms), start_vrms: c.pretest.start_vrms, shaped: c.pretest.shaped },
+			pretest: { averages: c.pretest.averages, level_db: c.pretest.level_db, max_vrms: finiteOrNull(c.pretest.max_vrms), start_vrms: c.pretest.start_vrms, shaped: false },
 			soft_start_db: c.soft_start_db,
 			soft_start_relax_db: c.soft_start_relax_db,
 			level_ramp_s: c.level_ramp_s,
@@ -582,7 +582,8 @@ function mixedDraftOf(c: MixedConfig): MixedDraft {
 				level_db: pre.level_db ?? base.control.pretest.level_db,
 				max_vrms: pre.max_vrms === undefined ? base.control.pretest.max_vrms : pre.max_vrms,
 				start_vrms: pre.start_vrms ?? base.control.pretest.start_vrms,
-				shaped: pre.shaped ?? false
+				// Mixed Mode's noise is flat in the floor's band, whatever a setup asked; the service refuses true
+				shaped: false
 			},
 			soft_start_db: ctl.soft_start_db ?? base.control.soft_start_db,
 			soft_start_relax_db: ctl.soft_start_relax_db ?? base.control.soft_start_relax_db,

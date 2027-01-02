@@ -62,6 +62,9 @@ pub struct Stored {
     pub fs_hz: f64,
     pub units: String,
     pub samples: Vec<f64>,
+    /// The rate the record itself reads at, where a run takes it at a station rate a hair
+    /// from it ([`Stored::at_a_rate_of`]).
+    pub read_hz: Option<f64>,
     /// How it was read, so the file can be read again the same way.
     pub options: ImportOptions,
     /// Every file this record was read from, with how: a later import of the same
@@ -81,7 +84,27 @@ pub struct ImportOptions {
     pub units: Option<String>,
 }
 
+/// How far a record's rate may read from a rate the station runs at and still be that
+/// rate: 50 parts in a million, what a converter's own clock may be off by.
+pub const STATION_RATE_TOLERANCE: f64 = 5e-5;
+
 impl Stored {
+    /// The record at the nearest of `rates` within [`STATION_RATE_TOLERANCE`] of its own,
+    /// its samples as they are. Rounded time stamps read 2048 Hz as 2048.005, and a
+    /// station runs at or above the rate it is asked: its next rate up, which the arm then
+    /// refuses.
+    pub fn at_a_rate_of(mut self, rates: &[f64]) -> Stored {
+        let off = |r: f64| (self.fs_hz - r).abs() / r;
+        let near = (rates.iter().copied())
+            .filter(|r| *r > 0.0 && off(*r) <= STATION_RATE_TOLERANCE)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        if let Some(rate) = near.filter(|r| *r != self.fs_hz) {
+            self.read_hz = Some(self.fs_hz);
+            self.fs_hz = rate;
+        }
+        self
+    }
+
     pub fn duration_s(&self) -> f64 {
         self.samples.len() as f64 / self.fs_hz
     }
@@ -581,6 +604,7 @@ pub fn import(root: &Path, req: &ImportRequest) -> Result<Stored, MethodError> {
         fs_hz,
         units,
         samples,
+        read_hz: None,
         options: req.options.clone(),
         files: Vec::new(),
     };
@@ -642,6 +666,7 @@ pub fn load(root: &Path, sha256: &str) -> Option<Stored> {
         fs_hz,
         units,
         samples,
+        read_hz: None,
         options: options_of(&side["options"]),
         files: files_of(&side),
     })

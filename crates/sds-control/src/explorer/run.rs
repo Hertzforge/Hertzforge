@@ -519,7 +519,7 @@ impl ExplorerRun {
             record: Some(kept.record),
             run_uid: kept.run_uid,
             table: ctx.table.clone(),
-            _guard: guard,
+            guard,
         };
         std::thread::Builder::new()
             .name(format!("explorer {}", self.id))
@@ -671,12 +671,14 @@ impl ExplorerRun {
         let mut track = Track::default();
         let mut wrote_head = false;
         let mut finished_at: Option<Instant> = None;
+        // The finished view, kept back until the station is free.
+        let mut ended: Option<Arc<ExplorerView>> = None;
         // Intents taken whose ask waits for its answer, and those after them.
         let mut waiting: Vec<IntentRecord> = Vec::new();
         loop {
             std::thread::sleep(PUBLISH_PERIOD);
             let snap = self.host.snapshot();
-            let prev = self.view();
+            let prev = ended.clone().unwrap_or_else(|| self.view());
             let mut v = self.compose(&snap, &prev, &facts, &mut track);
             if let Some(r) = v.record.as_mut() {
                 r.problem = facts.status.problem();
@@ -781,23 +783,27 @@ impl ExplorerRun {
                     );
                 }
             }
-            self.shared.publish(&self.id, v.clone());
-            if done {
-                let at = *finished_at.get_or_insert_with(Instant::now);
-                let pump_done = self.data.pump_done();
-                if pump_done || at.elapsed() > Duration::from_secs(5) {
-                    // The pump has gone: the service goes with the station, and the
-                    // streams' taps hand the writer their last frames. A pump that has
-                    // not gone is left alone (a stuck driver is not waited on).
-                    if pump_done {
-                        self.host.release_idle();
-                    }
-                    self.finish_record(&mut facts, &v);
-                    // One last publish, so the final view has every log entry.
-                    self.shared.publish(&self.id, v);
-                    break;
-                }
+            if !done {
+                self.shared.publish(&self.id, v);
+                continue;
             }
+            let at = *finished_at.get_or_insert_with(Instant::now);
+            let pump_done = self.data.pump_done();
+            if pump_done || at.elapsed() > Duration::from_secs(5) {
+                // The pump has gone: the service goes with the station, and the
+                // streams' taps hand the writer their last frames. A pump that has
+                // not gone is left alone (a stuck driver is not waited on).
+                if pump_done {
+                    self.host.release_idle();
+                }
+                self.finish_record(&mut facts, &v);
+                facts.guard = None;
+                // Finished is said last, with every log entry: a start sent on it finds
+                // the station free.
+                self.shared.publish(&self.id, v);
+                break;
+            }
+            ended = Some(Arc::new(v));
         }
     }
 
@@ -1133,7 +1139,8 @@ struct Facts {
     run_uid: String,
     /// The table the run started on, for the results' units.
     table: ChannelTable,
-    _guard: Option<hertzforge_station::lock::LockGuard>,
+    /// The hardware's lock, let go before the run reads finished.
+    guard: Option<hertzforge_station::lock::LockGuard>,
 }
 
 /// The record opened at start, and the run's identity in it.

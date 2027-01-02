@@ -118,6 +118,12 @@ impl RandomRun {
         self.note_stop(outcome, by);
         let ramp = self.shared.ramp.lock().ok().and_then(|r| r.clone());
         let started = ramp.is_some_and(|r| r.request_stop().is_some());
+        // In the log when it is asked for, after the drive has its stop: the run
+        // thread takes the request only once the control loop in progress ends.
+        let asked = self.shared.pending_stop.lock().ok().and_then(|p| p.clone());
+        if let Some((outcome, by)) = asked {
+            self.shared.log_stop_request(outcome, &by);
+        }
         if started {
             // The run thread publishes the stop only once the control loop in
             // progress ends; send the state now, through `shown`.

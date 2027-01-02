@@ -257,7 +257,7 @@ impl Service {
     }
 
     pub(super) async fn mimo_start(self: &Arc<Self>, conn: &Conn) -> Result<Value, MethodError> {
-        let (run, ctx) = {
+        let (run, ctx, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mimo.clone().ok_or_else(|| {
@@ -275,14 +275,7 @@ impl Service {
                     "This MIMO run has finished; send the setup again to run.",
                 ));
             }
-            inner.run_active()?;
-            if inner.sim_running() {
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
+            let starting = inner.starting(super::Beside::Nothing, &run.id)?;
             self.drive_gate(&inner)?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
@@ -302,7 +295,7 @@ impl Service {
                 devices: inner.stations.devices().to_vec(),
                 by: inner.session.operator_name(conn.id, &conn.peer),
             };
-            (run, ctx)
+            (run, ctx, starting)
         };
         let wait = run.start(&ctx)?;
         // The run thread builds and locks the station before it answers, which can

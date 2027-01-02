@@ -67,10 +67,12 @@ impl Service {
     /// Parse and check `config` against the present table: the configuration, its
     /// items, its derived values, its laws and the controller's configuration.
     async fn mixed_check(&self, config: &Value) -> Result<Checked, MethodError> {
+        let unread = crate::config_members::MIXED.check(config)?;
         let w = config::parse(config)?;
-        let (tbl, table_report) = {
+        let (tbl, runs_at_hz, table_report) = {
             let inner = self.inner.lock().await;
-            (inner.table.looked_at(), {
+            let runs_at_hz = inner.stations.runs_at_hz(w.fs_hz());
+            (inner.table.looked_at(), runs_at_hz, {
                 let ctx = inner.ctx();
                 let mut report = table::validate(&inner.table.looked_at(), &ctx);
                 report.warnings.extend(table::ceiling_over_output(
@@ -91,11 +93,16 @@ impl Service {
                     floor_law: &floor,
                     tone_law: &tones,
                 };
-                let (report, derived) = w.check(&ctx);
+                let (mut report, derived) = w.check(&ctx);
+                // Clean at the rate asked, and refused at the arm for the station's own.
+                if report.errors.is_empty() {
+                    report.errors.extend(w.grid_on_station(runs_at_hz));
+                }
                 Ok((w, report, derived))
             })
             .await?;
         let mut all = table_report;
+        all.warnings.extend(unread);
         all.extend(report);
         let derived = if all.errors.is_empty() { derived } else { None };
         let core = match &derived {
@@ -338,7 +345,7 @@ impl Service {
                 }
             }
         }
-        let (run, plan, hardware, tbl, revision, devices) = {
+        let (run, plan, hardware, tbl, revision, devices, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mixed.clone().ok_or_else(not_configured)?;
@@ -352,17 +359,12 @@ impl Service {
             // Anything live refuses, a calibration included; this run's own arm alone
             // does not refuse its start.
             let armed = start && v.state == State::Armed;
-            inner.run_active_beside(if armed {
+            let beside = if armed {
                 Beside::Mixed
             } else {
                 Beside::Nothing
-            })?;
-            if inner.sim_running() {
-                return Err(refuse(
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
+            };
+            let starting = inner.starting(beside, &run.id)?;
             if !(armed || v.state == State::Configured || (v.state == State::Blocked && !start)) {
                 return Err(wrong_state(&v, if start { "Starting" } else { "Arming" }));
             }
@@ -398,6 +400,7 @@ impl Service {
                 inner.table.table.clone(),
                 inner.table.revision,
                 inner.stations.devices().to_vec(),
+                starting,
             )
         };
         Self::mixed_law_gate(&run.law, hardware)?;

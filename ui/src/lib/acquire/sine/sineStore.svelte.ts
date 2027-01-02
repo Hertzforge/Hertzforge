@@ -348,6 +348,7 @@ export class SineStore {
 			elapsed_s: l.elapsed_s ?? s.elapsed_s,
 			alarm: l.alarm,
 			notch: l.notch,
+			notch_channel: l.notch_channel,
 			law: s.law && l.law ? { ...s.law, misses: l.law.misses, capped_ticks: l.law.capped_ticks } : s.law
 		};
 	}
@@ -864,11 +865,13 @@ export class SineStore {
 
 	/** A new run from the same configuration. */
 	async reset(): Promise<boolean> {
+		// The new run holds the same configuration: the draft is still the service's only if it was before.
+		const held = this.setupStatus === 'applied' ? this.held : null;
 		const res = await this.act<SineState>('New Run', 'sine.reset');
 		if (!res) return false;
 		this.onStatus(res);
 		this.live = null;
-		if (this.held && this.setupStatus !== 'changed') this.setHeld({ runId: res.run_id, key: this.key });
+		if (held) this.setHeld({ runId: res.run_id, key: held.key });
 		return true;
 	}
 

@@ -647,6 +647,8 @@ pub struct SineService {
     operator_level_seen: u64,
     /// Whether the drive guard held the drive at its ceiling at the last batch.
     drive_was_at_ceiling: bool,
+    /// Per input slot: the station has reported it overloaded in this run.
+    range_overloads: Vec<bool>,
     /// Whether the drive was last under one output step (logged on change).
     drive_was_under_step: bool,
     last_snapshot: ControlSnapshot,
@@ -971,6 +973,7 @@ impl SineService {
             level_history: Vec::new(),
             operator_level_seen: 0,
             drive_was_at_ceiling: false,
+            range_overloads: Vec::new(),
             drive_was_under_step: false,
             last_snapshot: ControlSnapshot::default(),
             tick_count: 0,
@@ -2874,6 +2877,7 @@ impl SineService {
                 fs_hz: fs,
             });
         }
+        self.note_range_overloads();
         played.map_err(|e| match e {
             // A CANCELLED burst is not a plant fault, and the accounting has to be
             // honest about what the device will still play: `frames_committed` is
@@ -3997,6 +4001,7 @@ impl SineService {
         // them. Drained BEFORE any fault arm below can return early: a batch that
         // FAULTED is exactly the one whose driver warnings matter most.
         self.drain_driver_warnings();
+        self.note_range_overloads();
 
         match report.reason {
             // THE BATCH BUDGET RAN OUT: the only healthy exit from a bounded batch
@@ -4128,6 +4133,30 @@ impl SineService {
             for w in b.take_warnings() {
                 self.log.push(EventKind::Note {
                     text: format!("driver: {w}"),
+                });
+            }
+        }
+    }
+
+    /// Latch each input the station reports overloaded, and log it once.
+    ///
+    /// Every backend checks its inputs in software against each channel's configured
+    /// range (`Backend::input_overloads`). A mark, not an abort: what a clipped channel
+    /// reads is still judged by the bands and the limits.
+    fn note_range_overloads(&mut self) {
+        let station = self
+            .backend
+            .as_mut()
+            .map(|b| b.input_overloads())
+            .unwrap_or_default();
+        self.range_overloads
+            .resize(self.range_overloads.len().max(station.len()), false);
+        let indices = self.input_channel_indices(station.len());
+        for (slot, _) in station.iter().enumerate().filter(|(_, over)| **over) {
+            if !self.range_overloads[slot] {
+                self.range_overloads[slot] = true;
+                self.log.push(EventKind::RangeOverload {
+                    channel_index: indices[slot],
                 });
             }
         }
@@ -5180,6 +5209,7 @@ impl SineService {
             drive_vpk: s.drive_vpk,
             cola_vpk: s.cola_vpk,
             notch_ceiling_vpk: s.notch_ceiling,
+            notch_channel: s.notch_channel,
             inputs: self.input_readings(s),
             identification: self.frf.as_ref().map(|_| SineIdentificationFacts {
                 level_db: self.cfg.sysid_level_db,
@@ -5247,6 +5277,7 @@ impl SineService {
                     overload: control_pos
                         .and_then(|p| s.overload_latched.get(p).copied())
                         .unwrap_or(false),
+                    range_overload: self.range_overloads.get(slot).copied().unwrap_or(false),
                     limit: limit_pos.and_then(|p| s.limit_bound.get(p).copied()),
                 }
             })

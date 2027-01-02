@@ -83,7 +83,9 @@ unit is refused.
   names it by that; when the setup also names the file, the file must still have that SHA-256 when
   the run is set up.
 - **Preparation:** resampling to the station's rate (upward only; off, a different rate is
-  refused), the detrend (none, the mean, or a straight line), a drift high-pass at or under the
+  refused; a reference that reads within 50 parts in a million of a rate the station runs at, as
+  rounded time stamps make it, is taken at that rate with its samples as they are, and the run log
+  says so), the detrend (none, the mean, or a straight line), a drift high-pass at or under the
   correction band's low edge, a scale for a unit correction, and a cosine taper at each end. The high-pass is on
   at 5 Hz unless it is cleared, for a waveform seeded from Specify too, and the screen says under it
   what it does to the waveform's peak and rms. A replication Specify high-passed itself is seeded with
@@ -283,8 +285,12 @@ at every level.
 - **Per-sample clip:** holds each sample under it; the law sees the drive as clipped.
 - **Drive rms limit** and **response rms limit:** a drive or a response over its limit aborts the
   run.
+  The rms is of the whole signal, a constant offset counted, so an offset on a DC-coupled input
+  uses up part of the response limit, or trips it with little drive. The gate's rms error does not
+  count it. The limit keeps it because the mean is not known until the play has ended.
 - **Envelope:** the alarm and abort bands around the target at the level, a share of the target's
-  peak. Outside the alarm band raises the alarm. Outside the abort band for the samples in a row
+  peak. A constant offset counts here too, sample by sample: on a low level it can be most of the
+  band. Zero the sensor or AC-couple the input rather than widen the limits. Outside the alarm band raises the alarm. Outside the abort band for the samples in a row
   given, during a play or after it, the play is canceled with the station's own stop and the run
   aborts.
 - **Divergence:** correction plays in a row at one level, above the gate, each with its error up by

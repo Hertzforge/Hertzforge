@@ -22,14 +22,13 @@ A run goes through these steps in order:
    tick at that rate, checks every part's motion again, and passes its gate. Nothing is driven. When
    a shaker is given, the predicted peak of the sum is checked against its ratings first; a test over
    them blocks the run until the operator arms past it in their own words.
-2. **Identification.** Random's broadband identification: a noise burst under full level that
-   measures how the control channels answer across the band, how well (the coherence), and the
-   delay between the drive and the response. It gives the floor law its system and each tone its
-   feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
-   before anything plays at test level.
-3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen, and says for each limited channel whether its limit will be active at the last level, where
-   and by how much. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
+2. **Identification.** Random's broadband identification: a noise burst under full level, flat in
+   the floor's band, that measures how the control channels answer across the band, how well (the
+   coherence), and the delay between the drive and the response. It gives the floor law its system
+   and each tone its feed-forward at the tone's frequency. A band coherence under the one asked for
+   holds the run before anything plays at test level.
+3. **Review.** With the review hold on, the run waits with the identified gain, its coherence and the
+   Identification Review (below) on screen. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
    harmonic of a fixed tone, and each sum, difference and third-order product (`2a - b`) of two
    fixed tones that play together, that lands on one of the floor's controlled lines outside the
    exclusion spans. Distortion there sits on the floor's lines, and where it is over the floor's
@@ -320,8 +319,36 @@ The pages, each drawn from the control service's views:
 - **Narrowbands:** each narrowband's level in its own moving frame against its reference and its
   widened alarm and abort lines.
 - **Drive:** the random part of the drive as made for the next segment.
-- **Identification:** the identified gain with where the tones may trust it, and the coherence.
 - **Law:** the floor law's and each tone law's values on their last calls, and the run in numbers.
+
+The **System ID** page, a tab of its own after them, shows the identification as it plays: the
+identified gain with where the tones may trust it and the coherence, over the control channels'
+time history and spectrogram. The screen turns to it when identification starts, stays there
+through the hold for review, and turns back to the page shown before when the floor engages. Its
+tab brings it back at any time. A screen kept with the earlier **Identification** page, unchanged,
+loses that page: System ID draws the same plots.
+
+Under the plots, the **Identification Review** says what the identification predicts of the test at
+the last level of the schedule, with the floor, the narrowbands and the tones added as playing at
+once, and a part that moves taken where it is largest. The first table has the control and the
+limited channels, problems first; the second has every channel in order. Each row has a mark (a
+word beside its symbol), the channel's signal to noise ratio, its predicted rms and its largest
+predicted peak, and says what was found:
+
+- a channel that did not answer, a peak near the channel's own abort limits or its input range;
+- on the control, the floor's lines predicted outside its alarm or abort band, and a tone or a
+  narrowband the drive limit would hold under its own band;
+- on every limited channel, **whether its limit will be active**: from which frequency to which and
+  by how much at most it holds the drive down, or how far under the limit the channel stays and at
+  what frequency it comes nearest. A limit holds the floor and the narrowbands down, never a tone,
+  and the row says so;
+- what could not be predicted. Where the coherence is too low at a tone, or over more than a tenth
+  of the floor, the row names it, gives no whole number and says what the rest comes to.
+
+The drive is given in volts peak beside the drive limit. Each number takes the article to respond in
+proportion to the drive, so an article that softens or stiffens with level will differ from it.
+Where a limit will be active, the drive in the review is lower than in the pre-run check, which
+counts no limit. The review is kept in the run's log.
 
 **Response**, **Time History** and **Spectrogram** plots can be added from **+ Plot**; the last two
 show the control channels, and are described in `docs/explorer.md`. A per-part plot shows every

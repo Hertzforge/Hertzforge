@@ -57,6 +57,7 @@ pub mod approvals;
 pub mod arming;
 pub mod calibrate;
 pub mod codec;
+pub mod config_members;
 pub mod confirm_recipes;
 pub mod explorer;
 pub mod history;

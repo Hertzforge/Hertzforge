@@ -504,6 +504,77 @@ fn a_pulse_the_band_cannot_hold_is_said_before_the_run() {
     assert!(codes(&c).iter().all(|w| w.reason != "pulse_outside_band"));
 }
 
+fn warnings_of(c: &Value) -> Vec<(String, String, String)> {
+    let t = table();
+    let (r, d) = config::parse(c).unwrap().check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    assert!(d.is_some(), "{:?}", r.errors);
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    (r.warnings.iter().map(|w| w.to_json()))
+        .map(|w| (text(&w["reason"]), text(&w["field"]), text(&w["message"])))
+        .collect()
+}
+
+/// The default 4 s in 8192-sample blocks holds 49 averages at 51.2 kHz and 3 at 5 kHz,
+/// where only under two blocks is refused: few are said, with the length that would do.
+#[test]
+fn an_identification_of_few_averages_is_warned_of_with_the_length_that_would_do() {
+    let few = |c: &Value| {
+        (warnings_of(c).into_iter()).find(|(reason, _, _)| reason == "too_few_averages")
+    };
+    let mut c = golden_config();
+    assert_eq!(few(&c), None);
+    c["acquisition"]["fs_hz"] = json!(5000);
+    c["acquisition"]["srs"]["f_hi_hz"] = json!(2000);
+    c["identification"]["band_hz"] = json!([5, 2000]);
+    c["control"]["band_hz"] = json!([5, 2000]);
+    let (_, field, message) = few(&c).expect("warned");
+    assert_eq!(field, "identification.duration_s");
+    assert!(message.contains("averages 3 blocks of 8192"), "{message}");
+    assert!(message.contains("at least 9.1 s long"), "{message}");
+    // The length it names clears it, and a hair less does not.
+    c["identification"]["duration_s"] = json!(9.1);
+    assert_eq!(few(&c), None);
+    c["identification"]["duration_s"] = json!(9.0);
+    assert!(few(&c).unwrap().2.contains("averages 9 blocks"));
+}
+
+/// Half-sine compensation twice the duration each side holds most of its content under
+/// 20 Hz: a band from 20 or 40 Hz is said to leave it out, one from 5 Hz is not. A
+/// sawtooth's drop is past any band's top, and is said to be that, not slow content.
+#[test]
+fn a_band_above_the_compensations_content_is_warned_of() {
+    for shape in ["terminal_peak_sawtooth", "half_sine"] {
+        for (low, warned) in [(5, false), (20, true), (40, true)] {
+            let mut c = golden_config();
+            c["pulse"]["shape"] = json!(shape);
+            c["pulse"]["compensation"] =
+                json!({"shape": "half_sine", "pre_frac": 2, "post_frac": 2, "symmetric": true});
+            c["identification"]["band_hz"] = json!([5, 5000]);
+            c["control"]["band_hz"] = json!([low, 5000]);
+            let said: Vec<_> = (warnings_of(&c).into_iter())
+                .filter(|(reason, _, _)| reason == "pulse_outside_band")
+                .map(|(_, _, message)| message)
+                .collect();
+            let of = |words: &str| said.iter().any(|m| m.contains(words));
+            assert_eq!(
+                of("slow content"),
+                warned,
+                "{shape} from {low} Hz: {said:?}"
+            );
+            let drops = shape == "terminal_peak_sawtooth";
+            assert_eq!(
+                of("an edge too fast to correct"),
+                drops,
+                "{shape} from {low} Hz: {said:?}"
+            );
+        }
+    }
+}
+
 /// A setup saved while the identification had a drive of its own opens and plays that
 /// drive; one that names neither is played against the pulse.
 #[test]

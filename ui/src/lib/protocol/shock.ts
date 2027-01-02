@@ -214,6 +214,7 @@ export interface ShockConfigureParams {
 export type ShockItemReason =
 	| ItemReason
 	| 'pulses_length_mismatch'
+	| 'too_few_averages'
 	| 'pulse_outside_band'
 	| 'record_too_long'
 	| 'spacing_below_floor'

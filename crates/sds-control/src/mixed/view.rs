@@ -189,6 +189,8 @@ pub struct MixedView {
     /// Each limited channel and whether its limit will hold the drive down
     /// ([`crate::limit_review::row`]), known with the identification.
     pub limit_review: Vec<Value>,
+    /// The identification's review ([`crate::review::Review`]), once it is done.
+    pub review: Option<Arc<Value>>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
     /// The pre-run checks, once the identification is done.
@@ -478,6 +480,9 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
     if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
         o.insert("record".into(), r.to_json());
     }
+    if let (Some(review), Value::Object(o)) = (&v.review, &mut m) {
+        o.insert("review".into(), (**review).clone());
+    }
     if let (Some(model), Value::Object(o)) = (&v.model, &mut m) {
         o.insert("model".into(), (**model).clone());
     }
@@ -514,7 +519,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 })
                 .collect();
             format!(
-                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}",
                 v.run_id,
                 v.state.name(),
                 v.phase,
@@ -527,6 +532,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 parts,
                 v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
                 v.model.as_deref().unwrap_or(&Value::Null),
+                v.review.is_some(),
             )
         }
     }
@@ -1234,6 +1240,7 @@ pub fn configured_view(
         reference_rms_g,
         identification: None,
         limit_review: Vec::new(),
+        review: None,
         law,
         feasibility,
         checks: None,

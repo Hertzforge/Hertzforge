@@ -24,7 +24,7 @@
  */
 
 import { offLists } from './shared';
-import type { ChannelRow, DataSource, LogEntry, ReadingRow, PreRunCheck, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
+import type { ChannelRow, DataSource, IdentificationReview, LogEntry, ReadingRow, PreRunCheck, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
 	MixedAlarm,
@@ -54,6 +54,7 @@ import { MockError, type MockConnection, type MockMethod } from './socket';
 import { checksLogText, mockChecks, withChecks } from './prerun';
 import { controlErrorView, errorOf, limitAt, limitRow } from './controlError';
 import { spectrogram, timeWindow, windowOf } from './history';
+import { reviewed } from './pulseLive';
 
 const TICK_MS = 50;
 const LIVE_MS = 200;
@@ -577,6 +578,8 @@ interface Run {
 	pendingTrip: MixedTrip | null;
 	alarmFlags: Set<string>;
 	identification: MixedState['identification'];
+	/** What the identification says of each channel, once it is done. */
+	review: IdentificationReview | null;
 	end: MixedEnd | null;
 	timer: ReturnType<typeof setInterval> | null;
 	lawLive: Record<string, number>;
@@ -806,7 +809,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 					: null,
 			feasibility: r.checks ? withChecks(r.derived.feasibility, r.checks) : r.derived.feasibility,
 			end: r.end,
-			...(r.record ? { record: { ...r.record } } : {})
+			...(r.record ? { record: { ...r.record } } : {}),
+			...(r.review ? { review: r.review } : {})
 		};
 	}
 
@@ -824,7 +828,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 	function stateChanged() {
 		if (!run) return;
 		const s = stateOf(run);
-		const key = JSON.stringify([s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.limiting, s.end?.outcome ?? null, s.parts.map((p) => [p.on, p.alarm, p.settled]), s.record ?? null]);
+		const key = JSON.stringify([s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.limiting, s.end?.outcome ?? null, s.parts.map((p) => [p.on, p.alarm, p.settled]), s.record ?? null, s.review ?? null]);
 		if (key === lastStateKey) return;
 		lastStateKey = key;
 		host.broadcast('mixed.state', s as unknown as Record<string, unknown>);
@@ -889,6 +893,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			pendingTrip: null,
 			alarmFlags: new Set(),
 			identification: null,
+			review: null,
 			end: null,
 			timer: null,
 			lawLive: Object.fromEntries((host.toneLaws().find((l) => l.id === (config.control?.law?.tones?.id ?? 'servo_blend'))?.params ?? []).filter((p) => p.kind === 'number').map((p) => [p.key, ((config.control?.law?.tones?.params ?? {}) as Record<string, number>)[p.key] ?? (p as { default: number }).default])),
@@ -968,6 +973,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.phaseT >= GATE_S) {
 				r.identification = { level_db: c.control?.pretest?.level_db ?? -20, band_coherence: 0.97, gate_coherence: c.control?.coherence_floor ?? 0.5, lag_frames: 0, trusted_frac: 0.96, passed: true, limits: limitsSaid(r) };
 				addLog('gate', 'Coherence 0.97 against 0.50: passed.');
+				r.review = reviewOf(r);
+				addLog('note', `identification review: ${r.review.summary}`);
 				r.checks = mockChecks('mixed');
 				addLog('feasibility', checksLogText(r.checks));
 				if (c.control?.review_after_sysid === false) return engage(r);
@@ -1152,6 +1159,31 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 		});
 	}
 
+	/** The review of the identification: every input reading as the control does, the parts summed. */
+	function reviewOf(r: Run): IdentificationReview {
+		const { random_rms_g, total_rms_g: rms } = r.derived.reference;
+		const tones = r.derived.parts.reduce((s, p) => s + (p.kind === 'tone' ? (p.peak_g ?? 0) : 0), 0);
+		const peak = round(4 * random_rms_g + tones, 4);
+		const said = new Map(limitsSaid(r).map((l) => [l.channel, l]));
+		const list: IdentificationReview['rows'] = host.rows().filter((x) => x.enabled && x.role !== 'drive').map((x) => {
+			const limit = said.get(x.index);
+			const control = x.role === 'control';
+			return {
+				channel: x.index,
+				description: x.description,
+				control,
+				limited: !!limit,
+				unit: x.units,
+				snr_db: 30,
+				rms: round(rms, 4),
+				peak,
+				mark: limit?.mark === 'limiting' ? 'limiting' : control || limit ? 'ok' : 'plain',
+				flags: limit ? [limit.words, ...(tones ? ['Its limit holds the background and the narrowbands down, never a tone'] : [])] : []
+			};
+		});
+		return reviewed(0, { rms_v: round(rms / 12, 4), peak_v: round(peak / 12, 4), ceiling_v: r.config.limits.drive_vpk_ceiling, mark: 'plain', flags: [] }, list);
+	}
+
 	/** The limit holding each line of the floor down: here every input reads as the control does. */
 	function holds(r: Run): ({ channel: number; ceiling: number } | null)[] {
 		const ref = referenceSeries(r.config, r.grid, centersNow(r), r.level)[0].y as Float64Array;
@@ -1282,6 +1314,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 	function plotViews(r: Run, p: MixedSubscribePlot): { channels: number[] | null; parts: string[] | null; views: View[] } {
 		const engaged = ['floor_only', 'engaged', 'full_level', 'ramping_down', 'stopped', 'aborted'].includes(r.phase) && r.t > 0;
 		const gated = r.identification !== null;
+		// drawn from the blocks heard so far while the burst plays
+		const heard = gated || r.phase === 'coherence_gate' || (r.phase === 'sysid' && r.phaseT > SYSID_S / 4);
 		switch (p.quantity) {
 			case 'control':
 			case 'residual':
@@ -1294,7 +1328,15 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			case 'time':
 			case 'spectrogram': {
 				const chs = resolveChannels(p.channels);
-				if (!engaged) return { channels: chs, parts: null, views: [] };
+				if (!engaged) {
+					// the identification's own samples, quiet and with no tone in them
+					const now = r.phase === 'sysid' ? r.phaseT : gated || r.phase === 'coherence_gate' ? SYSID_S : 0;
+					if (p.quantity === 'response' || now <= 0) return { channels: chs, parts: null, views: [] };
+					const sent = (ch: number) => ({ title: `Channel ${ch}`, unit: 'g', now, fs: r.derived.grid.fs_hz });
+					const [lo, hi] = [r.grid.lines[0], r.grid.lines[r.grid.lines.length - 1]];
+					if (p.quantity === 'time') return { channels: chs, parts: null, views: chs.map((ch) => timeWindow({ ...sent(ch), name: 'Samples' }, p.window_s ?? 2, p.points ?? 1024, () => 0.4 * (Math.random() - 0.5), () => 0.35 * (0.7 + 0.3 * Math.random()))) };
+					return { channels: chs, parts: null, views: chs.map((ch) => spectrogram(r, sent(ch), p.window_s ?? 30, [lo, hi], true, (a, b) => (b < lo || a > hi ? 1e-9 : 1e-5) * (0.4 + 1.2 * Math.random()))) };
+				}
 				const at = (ch: number) => ({ title: `Channel ${ch}`, unit: 'g', now: r.t, fs: r.derived.grid.fs_hz });
 				const tones = r.parts.filter((q) => q.part.kind === 'tone' && q.measured !== null).map((q) => ({ hz: q.freq, g: q.measured as number }));
 				if (p.quantity === 'time' && p.window_s !== undefined) {
@@ -1325,10 +1367,10 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 				return {
 					channels: null,
 					parts: null,
-					views: gated ? [{ view: 'spectrum', title: 'Coherence', x: freqAxis, y: { label: 'Coherence', unit: null, scale: 'linear' }, series: [stepped('Coherence', 'measured', r.grid, r.grid.lines.map((f, i) => 0.93 + 0.06 * Math.abs(Math.sin(i * 0.31)))), stepped('Gate', 'tolerance', r.grid, r.grid.lines.map(() => r.config.control?.coherence_floor ?? 0.5))] }] : []
+					views: heard ? [{ view: 'spectrum', title: 'Coherence', x: freqAxis, y: { label: 'Coherence', unit: null, scale: 'linear' }, series: [stepped('Coherence', 'measured', r.grid, r.grid.lines.map((f, i) => 0.93 + 0.06 * Math.abs(Math.sin(i * 0.31)))), stepped('Gate', 'tolerance', r.grid, r.grid.lines.map(() => r.config.control?.coherence_floor ?? 0.5))] }] : []
 				};
 			case 'identification': {
-				if (!gated) return { channels: null, parts: null, views: [] };
+				if (!heard) return { channels: null, parts: null, views: [] };
 				const gain = r.grid.lines.map(plantGain);
 				const peak = Math.max(...gain);
 				return { channels: null, parts: null, views: [{ view: 'spectrum', title: 'Identification Gain', x: freqAxis, y: { label: 'Gain', unit: 'g/V', scale: 'log' }, series: [stepped('Gain', 'measured', r.grid, gain), stepped('Trusted', 'reference', r.grid, gain.map((v) => (v >= 0.05 * peak ? v : NaN)))] }] };

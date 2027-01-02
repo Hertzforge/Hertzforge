@@ -76,6 +76,7 @@ impl Service {
         ),
         MethodError,
     > {
+        let unread = crate::config_members::SINE.check(config)?;
         let w = config::parse(config)?;
         let (tbl, table_report, outputs) = {
             let inner = self.inner.lock().await;
@@ -118,6 +119,7 @@ impl Service {
             })
             .await?;
         let mut all = table_report;
+        all.warnings.extend(unread);
         all.extend(report);
         let derived = if all.errors.is_empty() { derived } else { None };
         Ok((w, all, derived, facts))
@@ -412,7 +414,7 @@ impl Service {
                 }
             };
         let above_spec_confirmed = !start && super::above_spec_confirmed(params)?;
-        let run = {
+        let (run, _starting) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.sine.clone().ok_or_else(not_configured)?;
@@ -425,34 +427,11 @@ impl Service {
                 )
                 .with_detail(json!({"outcome": v.end.as_ref().map(|e| e.outcome)})));
             }
-            if inner.random_live()
-                || inner.mimo_live()
-                || inner.shock_live()
-                || inner.srs_live()
-                || inner.mixed_live()
-                || inner.twr_live()
-                || inner.explorer_live()
-                || inner.recorder_live()
-                || inner.playback_live()
-                || inner.modal_test_live()
-                || inner.model_finder_live()
-                || inner.mimo_twr_live()
-                || inner.mimo_shock_live()
-                || inner.mimo_sine_live()
-            {
-                inner.run_active()?;
-            }
             if v.state.is_busy() || (!start && v.state == State::Armed) {
                 inner.run_active()?;
             }
-            if inner.sim_running() {
-                return Err(MethodError::named(
-                    ErrorCode::Refused,
-                    "run_active",
-                    "A simulation is running; stop it first.",
-                ));
-            }
-            run
+            let starting = inner.starting(super::Beside::Sine, &run.id)?;
+            (run, starting)
         };
         let mut ctx = self
             .sine_arm_context(&run, self.operator(conn).await)

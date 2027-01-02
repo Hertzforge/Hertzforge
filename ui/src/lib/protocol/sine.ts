@@ -618,6 +618,8 @@ export interface SineState extends LevelsOff {
 	remaining_s: number | null;
 	alarm: boolean;
 	notch: boolean;
+	/** The limit channel that holds the drive down, while one does. */
+	notch_channel?: number;
 	identification: SineIdentificationFacts | null;
 	law: SineLawRef | null;
 	feasibility: FeasibilityVerdict | null;
@@ -690,11 +692,14 @@ export interface SineLiveChannel {
 	 * False for every other row. It is not an input-range latch.
 	 */
 	overload: boolean;
+	/** Any row: present, and true, once the station has read it at the top of its range in this run. */
+	range_overload?: true;
 }
 
 export type SineAlarm =
 	| { kind: 'band'; side: 'high' | 'low'; error_db: number }
-	| { kind: 'overload'; channel: number };
+	| { kind: 'overload'; channel: number }
+	| { kind: 'range_overload'; channel: number };
 
 export interface SineLawLive {
 	/** The law's values on its last call, by declared key. */
@@ -737,6 +742,8 @@ export interface SineLiveHead {
 	/** Null without COLA. */
 	cola_vpk: number | null;
 	notch: boolean;
+	/** The limit channel that holds the drive down, while one does. */
+	notch_channel?: number;
 	alarm: boolean;
 	channels: SineLiveChannel[];
 	alarms: SineAlarm[];

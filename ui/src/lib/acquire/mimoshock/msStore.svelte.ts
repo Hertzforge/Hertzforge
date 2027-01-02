@@ -765,10 +765,12 @@ export class MimoShockStore {
 	}
 
 	async reset(): Promise<boolean> {
+		// The new run holds the same configuration: the draft is still the service's only if it was before.
+		const held = this.setupStatus === 'applied' ? this.held : null;
 		const res = await this.act<MimoShockState>('New Run', 'mimo_shock.reset');
 		if (!res) return false;
 		this.onStatus(res);
-		if (this.held && this.setupStatus !== 'changed') this.setHeld({ runId: res.run_id, key: this.key });
+		if (held) this.setHeld({ runId: res.run_id, key: held.key });
 		return true;
 	}
 

@@ -8,7 +8,7 @@
 mod common;
 use common::*;
 use hertzforge_hal_sim::SimConfig;
-use hertzforge_mixed::{MixedEventKind, MixedService};
+use hertzforge_mixed::{IdentPreview, MixedEventKind, MixedService};
 
 /// A flat plant of `gain` g/V: no mode, the feedthrough alone.
 fn flat_plant(gain: f64) -> Box<dyn hertzforge_hal::Backend> {
@@ -92,10 +92,22 @@ fn the_identification_is_handed_out_while_the_burst_plays() {
     .with_block_frames(BLOCK);
     s.arm().unwrap();
     let seen: Arc<Mutex<Vec<hertzforge_mixed::MixedFrf>>> = Arc::default();
-    let into = seen.clone();
-    s.set_ident_preview(Box::new(move |f| into.lock().unwrap().push(f)));
+    let read: Arc<Mutex<Vec<f64>>> = Arc::default();
+    let (into, samples) = (seen.clone(), read.clone());
+    s.set_ident_preview(Box::new(move |p| match p {
+        IdentPreview::Samples(controls) => samples.lock().unwrap().extend(&controls[0]),
+        IdentPreview::Estimate(f) => into.lock().unwrap().push(f),
+    }));
     s.run_sysid(0).unwrap();
     s.clear_ident_preview();
+    // The control's samples come as they are read, the level steps before the burst too.
+    let read = read.lock().unwrap();
+    assert!(
+        read.len() as f64 > s.sample_rate_hz(),
+        "{} samples",
+        read.len()
+    );
+    assert!(read.iter().any(|x| *x != 0.0));
     let seen = seen.lock().unwrap();
     assert!(
         seen.len() >= 2,

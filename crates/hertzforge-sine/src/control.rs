@@ -853,6 +853,7 @@ impl NotchGovernor {
             *s = None;
         }
         self.ceiling = f64::INFINITY;
+        self.holder = None;
         self.binding = false;
     }
 }

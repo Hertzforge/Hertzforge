@@ -359,6 +359,7 @@ fn running() -> SineView {
         rms: Some(rms),
         unit: "g".into(),
         overload: false,
+        range_overload: false,
     };
     v.channels = vec![
         ch(1, "Control", "control", 0.5, -12.5, 0.375),
