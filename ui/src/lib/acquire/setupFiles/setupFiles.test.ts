@@ -241,7 +241,12 @@ describe('the shared setup bar on every test', () => {
 				expect(p, module).not.toBeNull();
 				expect(host.key(), module).toBe(before);
 				expect(p!.vetting.config.length > 0, module).toBe(!exact);
-				expect(p!.vetting.config).toEqual(configDifferences(config, ours));
+				// a list too long for the panel names what the screen leaves out in its first line
+				const said = p!.vetting.config.join('\n');
+				for (const line of configDifferences(config, ours)) {
+					const left = /^(.*): in the setup \((.*)\); this screen does not keep it$/.exec(line);
+					expect(said.includes(line) || (!!left && said.includes(`${left[1]} (${left[2]})`)), `${module}: ${line}`).toBe(true);
+				}
 				expect(files.confirm()).toBe(true);
 			} else expect(exact, module).toBe(true);
 			if (module === 'mimo_random' || module === 'mimo_mixed') {
@@ -274,6 +279,22 @@ describe('the shared setup bar on every test', () => {
 		expect(files.refused).toBe('This setup was written under protocol sds/0; the control service speaks sds/1. It is not opened, since its members may not mean the same.');
 		expect(files.host.key()).toBe(before);
 		expect(files.originWords).toBe('New setup, not saved to a file');
+	});
+
+	it('names every law setting a screen no longer has at the head of the list, and fills nothing until told', async () => {
+		const { analysis, acq, bar } = await shell();
+		const files = bar('mimo_random');
+		const config = golden('request_mimo_random_setup.json').params.setup as Config;
+		const gone = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`gone_${i}`, i]));
+		analysis.setups.set('older laws', asSetup('mimo_random', { ...config, law: { ...(config.law as Config), params: gone } }, acq.server!.channels));
+		const before = files.host.key();
+		expect(await files.openSaved('older laws')).toBe(false);
+		// the panel shows the head of a long list only
+		const [head, ...rest] = files.pending!.vetting.config;
+		expect(head).toMatch(/^In the setup and not used here; each is left out: /);
+		for (const [k, v] of Object.entries(gone)) expect(head).toContain(`law.params.${k} (${v})`);
+		expect(rest.join(' ')).not.toContain('gone_');
+		expect(files.host.key()).toBe(before);
 	});
 
 	it('flags a setup made with another channel table and opens it only when told', async () => {

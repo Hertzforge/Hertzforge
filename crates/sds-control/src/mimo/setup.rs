@@ -7,6 +7,7 @@
 //! operator sees every problem at once in the validation report.
 
 use super::limits::{self, ReferenceLimits, VirtualLimitRow};
+use super::saved_settings;
 use crate::level_switches::{LevelsOff, ABORTS_OFF, ALARMS_OFF};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{unit_name, Item, Report};
@@ -727,9 +728,13 @@ pub struct LawInfo {
 /// Parse `setup` and check it against `ctx`. Returns the setup with every default
 /// filled in and the items found, or `bad_params` when its shape is wrong.
 pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report), MethodError> {
+    let (setup, renamed) =
+        saved_settings::read(setup, "/law", "law_param_unknown", "setup.law.params");
+    let setup = &*setup;
     let s = obj(setup, "setup")?;
     members_known(setup)?;
     let mut report = Report::default();
+    report.warnings.extend(renamed);
     let title = text(s, "title", "setup")?
         .unwrap_or("MIMO Random")
         .to_owned();

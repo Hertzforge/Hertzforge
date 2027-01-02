@@ -88,7 +88,7 @@ use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::config::{LevelSchedule, RunMode};
 use hertzforge_random::LoopConfig;
 use hertzforge_random_laws::{builtin_mimo_manifest, BuiltinMimo, LawChoice};
-use hertzforge_sdm::law::Tolerances;
+use hertzforge_sdm::law::{DiagnosticData, Tolerances};
 use hertzforge_sdm::{linalg, HermitianStack, MatrixStack, C64};
 use serde_json::{json, Map, Value};
 use std::io::Write;
@@ -2329,6 +2329,16 @@ fn main() {
 
     let mut lw = loop_wall.clone();
     lw.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // The single numbers the law reported on its last call, counts over the run among them.
+    let law_reported: Map<String, Value> = last_call
+        .iter()
+        .filter_map(|c| c.outcome.as_ref().ok())
+        .flat_map(|o| &o.diagnostics)
+        .filter_map(|d| match &d.data {
+            DiagnosticData::Scalar(v) => Some((d.key.clone(), json!(v))),
+            _ => None,
+        })
+        .collect();
     let manifest_j = json!({
         "schema": "mm-x4-run/1",
         "case_id": case_id,
@@ -2387,6 +2397,7 @@ fn main() {
             "final_max_error_db": final_error,
             "final_max_worst_line_db": final_worst_line,
             "law_calls": stats.calls,
+            "law_reported": law_reported,
             "repaired_lines": stats.repaired_lines,
             "capped_drive_lines": stats.capped_drive_lines,
         },
